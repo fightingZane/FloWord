@@ -27,6 +27,10 @@ internal sealed class HelpPage : AppPage
         root.Children.Add(Ui.Body2("首页点「换肤」可切换配色，设置里的「外观」可以导入自己的图片。快捷键支持 F1 等单键，也可以停用。"));
         root.Children.Add(Ui.Wrap(8, Ui.Button("选主题和背景", null, () => App.Shell?.Open("settings", "appearance")),
             Ui.Button("修改快捷键", null, () => App.Shell?.Open("settings", "hotkeys"))));
+        root.Children.Add(Ui.Subtitle("翻译与阅读"));
+        root.Children.Add(Ui.Body2("查词页可独立选择和交换语言。中文默认译成主学语言，外语默认译成中文。在查词历史里搜索原文或译文，需要跨次保留时勾选「退出后保留在本机」。"));
+        root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。语音转写由 Windows 实时字幕完成，首次使用可按 Win + Ctrl + L 设置语音包。"));
+        root.Children.Add(Ui.Body2("在「PDF 阅读」点段落、翻本页或确认全文翻译。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
         root.Children.Add(Ui.Subtitle("翻译服务"));
         root.Children.Add(Ui.Body2("点词解析优先显示本地释义。已开启联网翻译并配置模型时，只发送所点词和所在句。可在「功能选项 → AI 讲解」关闭点词自动解析。"));
         root.Children.Add(Ui.Body2("联网翻译默认关闭，关闭时查词、识别、单词本和复习都能用。要翻译整句和标出重点表达，到「设置 → 翻译服务」开启联网翻译并填一个模型（DeepSeek、OpenAI 等），或用免费的 MyMemory 参考机译。"));

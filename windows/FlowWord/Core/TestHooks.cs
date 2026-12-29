@@ -77,6 +77,11 @@ internal static partial class TestHooks
             }
             case "capture-layout":
                 return await App.Capture.TestLayout((int)command["x"]!, (int)command["y"]!);
+            case "pdf-reader": return await UI.Pages.PdfPage.TestAction(command["action"]?.ToString() ?? "");
+            case "lookup-check":
+                return App.Shell?.ActiveLookup?.TestStatus(command) ?? new JsonObject { ["ok"] = false };
+            case "caption-translation":
+                return UI.LiveTranslation.TestAction(command);
             case "word-pointer":
             case "popup-check":
             {

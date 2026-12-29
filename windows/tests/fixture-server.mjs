@@ -121,10 +121,19 @@ async function serveModel(request, response) {
     }
     const sample = data.current?.includes('Rubber Duck Thursdays');
     const focused = (data.current || '').toLowerCase().includes('deepseek harness');
-    const translation = unit === 'I can can peaches.' ? '我会把桃子做成罐头。' : focused ? 'DeepSeek 测试框架' : sample
+    const foreign = /Translate only the value of current from [A-Za-z ]+ into (English|French|Spanish|German|Japanese|Korean|Russian)\./.exec(system)?.[1];
+    if (unit === 'Waiting for an old translation.') await delay(1150);
+    const subtitles = {
+      'READING / 01': '阅读练习 01', 'READING / 02': '阅读练习 02',
+      'A small beginning': '从小事开始', 'Finding your rhythm': '找到自己的节奏',
+      'One clear sentence.': '一句清楚的话。', 'The next line.': '下一行。', 'Almost done.': '快结束了。', 'The end.': '结束了。',
+      'Hello': '你好', 'Waiting for an old translation.': '过期译文。', 'Keep this line.': '保留这一句。',
+    };
+    const translation = foreign ? ({ English:'Hello', French:'Bonjour', Spanish:'Hola', German:'Hallo', Japanese:'こんにちは', Korean:'안녕하세요', Russian:'Привет' })[foreign]
+      : subtitles[unit] ?? (unit === 'I can can peaches.' ? '我会把桃子做成罐头。' : focused ? 'DeepSeek 测试框架' : sample
       ? traditional ? '歡迎參加「橡皮鴨星期四」！這是一場輕鬆隨意的直播，我們會一起做專案、現場寫程式。'
         : '欢迎参加「橡皮鸭星期四」！这是一场轻松随意的直播，我们会一起做项目、现场写代码。'
-      : traditional ? '這是一句測試譯文' : '这是一句测试译文';
+      : traditional ? '這是一句測試譯文' : '这是一句测试译文');
     const phrases = [
       ['Rubber Duck Thursdays', '橡皮鸭星期四，这里指一个固定的直播活动。', '专有名词', '活动名可保留原文，再用中文说明内容。'],
       ['lighthearted', '轻松愉快的，形容氛围不严肃、没有压力。', '形容词', '用来描述轻松的谈话、气氛或娱乐节目。'],
