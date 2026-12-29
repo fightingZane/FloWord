@@ -25,7 +25,7 @@ internal static class LocalSpeech
             var builder = factory.CreateBuilder()
                 .WithThreads(Math.Clamp(Environment.ProcessorCount / 2, 1, 5))
                 .WithAudioContextSize(400).WithSingleSegment().WithNoContext()
-                .WithTemperature(0).WithTemperatureInc(0).WithProbabilities();
+                .WithMaxTokensPerSegment(96).WithTemperature(0).WithTemperatureInc(0).WithProbabilities();
             if (language == TextDirection.Auto) builder.WithLanguageDetection();
             else builder.WithLanguage(language);
             await using var processor = builder.Build();
@@ -67,7 +67,8 @@ internal static class LocalSpeech
                     await foreach (var segment in processor.ProcessAsync(chunk.Samples, token))
                     {
                         token.ThrowIfCancellationRequested();
-                        var text = segment.Text.Trim();
+                        var text = SpeechDraft.Prepare(segment.Text, segment.Language, chunk.Final,
+                            chunk.Samples.Length / 16, segment.Tokens.Select(t => (t.Text ?? string.Empty, t.Probability)));
                         if (segment.NoSpeechProbability >= .65 || segment.Probability < .24 ||
                             !text.Any(char.IsLetterOrDigit)) continue;
                         var code = segment.Language;
@@ -77,6 +78,8 @@ internal static class LocalSpeech
                         {
                             code = source == "zh-TW" ? "zh-TW" : "zh-CN";
                             text = TextDirection.Chinese(text, code);
+                            // Windows 对「後」存在一对多映射，简体听写使用「后」。
+                            if (code == "zh-CN") text = text.Replace('後', '后');
                         }
                         else if (!LearningLanguages.Known(code)) code = source;
                         publish(new SpeechLine(text, code, chunk.Final, chunk.Id, chunk.Samples.Length / 16,

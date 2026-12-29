@@ -129,7 +129,9 @@ internal sealed class SpeechBuffer(Action<SpeechSlice> emit)
             voiced = Math.Max(0, carry - quiet);
             return;
         }
-        if (voiced >= MinVoiced && used - lastPreview >= (lastPreview == 0 ? Frame * 48 : Rate) && quiet < Frame * 6)
+        // 首条在 0.8–1.1 秒内优先选短停顿，后续保持约一秒一次。
+        var firstBoundary = used >= Frame * 55 || (used >= Frame * 40 && quiet >= 2 * Frame);
+        if (voiced >= MinVoiced && (lastPreview == 0 ? firstBoundary : used - lastPreview >= Rate) && quiet < Frame * 6)
         {
             emit(new SpeechSlice(id, false, audio[..used]));
             lastPreview = used;
