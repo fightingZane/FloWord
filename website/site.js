@@ -193,11 +193,13 @@ for (const button of choices) {
 const previews = {
   home: "在首页查词、框选屏幕，或者用一句话猜词义。",
   words: "第二个 can 在这里是动词，表示把桃子装罐。示例使用本地模拟回答。",
+  live: "跟随电脑声音或字幕文件。拖动字幕条，移入后切换语言、调整不透明度。",
+  pdf: "左边保留 PDF 原页，右边按段翻译。可另存译文，原文件保持不变。",
   review: "用收藏的原句复习，选出这个词在句子里的意思。",
 };
 function selectShot(key) {
   const img = one(".shot img");
-  img.src = "assets/" + key + ".png";
+  img.src = "assets/" + key + (key === "pdf" ? ".jpg" : ".png");
   img.alt = "FloWord 桌面版截图。" + previews[key];
   one("figcaption").textContent = previews[key];
   all("[data-shot]").forEach(button => button.setAttribute("aria-pressed", button.dataset.shot === key));

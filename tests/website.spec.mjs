@@ -50,10 +50,10 @@ test('离线播放和预览使用包内资源', async ({ page }) => {
   await expect(page.locator('#sentence')).toHaveJSProperty('loop', true);
   await page.locator('[data-open="preview"]').click();
   await expect(page.locator('#sentence')).toHaveJSProperty('paused', true);
-  for (const key of ['home', 'review', 'words']) {
+  for (const key of ['home', 'live', 'pdf', 'review', 'words']) {
     await page.locator('[data-shot="' + key + '"]').click();
     await page.locator('.shot img').evaluate(img => img.decode());
-    await expect(page.locator('.shot img')).toHaveAttribute('src', 'assets/' + key + '.png');
+    await expect(page.locator('.shot img')).toHaveAttribute('src', 'assets/' + key + (key === 'pdf' ? '.jpg' : '.png'));
   }
   await page.keyboard.press('Escape');
   await page.locator('.watch').click();
