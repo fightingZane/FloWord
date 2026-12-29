@@ -71,6 +71,8 @@ export async function dispatch(message: any, owner?: any): Promise<any> {
       import('../../src/services/explain-messages'),
     ]);
     cancelAllLearningRequests(); cancelLookupRequests(); cancelAnalyses(); cancelExplains();
+    const { clearTextTranslations } = await import('./native-translation');
+    clearTextTranslations();
     const config = await effectiveProvider();
     await bridge.invoke('publish', { type: 'FLOWWORD_PROVIDER_CHANGED', mode: config.mode, model: config.model, prefetch: config.prefetch, prefetchExpressions: config.prefetchExpressions === true, configured: !['cloud', 'codex-cli'].includes(config.mode) || !!config.apiKey });
     return { ok: true };

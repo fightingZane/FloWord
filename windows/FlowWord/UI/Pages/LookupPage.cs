@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using FlowWord.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -95,16 +96,19 @@ internal sealed class LookupInput
 }
 
 // 查词页只保留一处输入。外部查询重新自动判别，页内操作保留用户手选模式。
-internal sealed class LookupPage : AppPage
+internal sealed partial class LookupPage : AppPage
 {
     private readonly LookupInput field;
     private readonly ComboBox mode = new() { MinWidth = 116, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly StackPanel results = Ui.Stack(12);
     private readonly ScrollViewer scroll;
-    private readonly List<(string Text, int Mode)> recent = new();
     private readonly Button history, older, newer;
     private int position = -1;
-    private (string Text, int Mode)? unsent;
+    private Query? unsent;
+    private readonly DirectionPicker direction = new("native.lookupDirection", "查词");
+    private CancellationTokenSource? translating;
+    private string translated = "";
+    private bool submitted;
     private int version;
     private SentenceView? sentence;
     internal sealed record LocalSentence(string Text);
@@ -116,15 +120,24 @@ internal sealed class LookupPage : AppPage
         {
             position = -1;
             unsent = null;
+            submitted = false;
+            direction.Preview(field.Text);
             UpdateArrows();
             if (results.Children.Count > 0) ClearResults();
             if (field.Empty) EmptyState();
         };
-        mode.Items.Add("自动识别"); mode.Items.Add("查词"); mode.Items.Add("翻译整句"); mode.SelectedIndex = 0;
+        direction.Input = () => field.Text;
+        direction.Preview("");
+        direction.Changed += swap =>
+        {
+            var text = swap && translated.Length > 0 ? translated : field.Text.Trim();
+            direction.Preview(text);
+            if (submitted && text.Length > 0) Run(text);
+        };
+        mode.Items.Add("智能判断"); mode.Items.Add("查词"); mode.Items.Add("翻译整句"); mode.SelectedIndex = 0;
         Ui.AutomationName(mode, "查询模式");
-        history = Ui.Button("本次查询", "\uE81C");
-        history.IsEnabled = false;
-        ToolTipService.SetToolTip(history, "仅保留本次打开应用后的最近 8 次查询");
+        history = Ui.Button("查词历史", "\uE81C", ShowHistory);
+        LoadHistory();
         older = BrowseButton("\uE72B", "上一条查询", VirtualKey.Left, 1);
         newer = BrowseButton("\uE72A", "下一条查询", VirtualKey.Right, -1);
         UpdateArrows();
@@ -142,7 +155,7 @@ internal sealed class LookupPage : AppPage
             Grid.SetRow(tools, narrow ? 1 : 0);
             title.RowSpacing = narrow ? 8 : 0;
         };
-        scroll = Ui.PageScroll(Ui.Stack(18, title, field.Root, results), 820);
+        scroll = Ui.PageScroll(Ui.Stack(14, title, direction.Root, field.Root, historyHost, results), 820);
         Content = scroll;
         EmptyState();
     }
@@ -160,7 +173,7 @@ internal sealed class LookupPage : AppPage
     private void UpdateArrows()
     {
         older.IsEnabled = position + 1 < recent.Count;
-        newer.IsEnabled = position > 0 || position == 0 && unsent.HasValue;
+        newer.IsEnabled = position > 0 || position == 0 && unsent is not null;
     }
 
     // 历史菜单和方向键共用一个游标，切换时不把未提交的输入写进查询记录。
@@ -172,21 +185,27 @@ internal sealed class LookupPage : AppPage
             position = -1;
             unsent = null;
             mode.SelectedIndex = draft.Mode;
+            direction.Set(draft.Direction);
+            direction.Preview(draft.Text);
+            submitted = false;
             ClearResults();
             field.RestoreDraft(draft.Text);
             UpdateArrows();
             return;
         }
         if (next >= recent.Count) return;
-        if (position < 0) unsent = (field.Text, mode.SelectedIndex);
+        if (position < 0) unsent = new Query(field.Text, mode.SelectedIndex, direction.Value);
         position = next;
         var item = recent[position];
         mode.SelectedIndex = item.Mode;
-        Run(item.Text, remember: false);
+        direction.Set(item.Direction);
+        Run(item.Text, remember: false, restored: item);
         UpdateArrows();
     }
 
-    public void FocusInput() => field.FocusInput();
+    internal string Draft => this.field.Text;
+    internal void RestoreDraft(string draft) => field.RestoreDraft(draft);
+    public void FocusInput() { CloseHistory(); field.FocusInput(); }
 
     public override void Shown(object? parameter)
     {
@@ -215,27 +234,45 @@ internal sealed class LookupPage : AppPage
     private void ClearResults()
     {
         version++;
+        translating?.Cancel();
+        translating = null;
+        translated = "";
         sentence?.Cancel();
         sentence = null;
         results.Children.Clear();
         scroll.ChangeView(null, 0, null, true);
     }
 
-    private void Run(string text, bool translate = true, bool remember = true)
+    private void Run(string text, bool translate = true, bool remember = true, Query? restored = null)
     {
+        CloseHistory();
         ClearResults();
         field.SetText(text);
+        direction.Preview(text);
+        submitted = translate && text.Length <= 2000;
         var current = version;
         if (text.Length > 2000)
         {
             results.Children.Add(Ui.Body2("内容超过 2,000 个字符，请分成几段再查。原文已保留。"));
             return;
         }
+        var pair = direction.Value.Resolve(text);
+        var entry = restored ?? new Query(text, mode.SelectedIndex, direction.Value);
         if (remember)
         {
             unsent = null;
-            if (translate) Remember(text, mode.SelectedIndex);
+            if (translate && recordQueries) Remember(entry);
             else { position = -1; UpdateArrows(); }
+        }
+        // 明确译向或中文输入进入互译，不再把“你好”交给英文例句接口。
+        var manual = direction.Value.Source != TextDirection.Auto || direction.Value.Target != TextDirection.Auto;
+        var canLearn = !pair.ChineseSource && LearningLanguages.Enabled.Contains(pair.Source) &&
+            (LearningLanguages.Forced is null || LearningLanguages.Forced == pair.Source);
+        if (translate && (pair.ChineseSource || !pair.ChineseTarget || !canLearn ||
+            (mode.SelectedIndex != 1 && manual)))
+        {
+            _ = RenderTranslation(entry, pair, current);
+            return;
         }
         var isSentence = mode.SelectedIndex == 2 || (mode.SelectedIndex != 1 &&
             (text.Split(' ').Length > 4 || Regex.IsMatch(text, "[.!?。！？][\"'”’)]?$")));
@@ -244,6 +281,11 @@ internal sealed class LookupPage : AppPage
             // 共用划词卡的取消、离线和重试逻辑，保存时只读成功译文，绝不从提示文字回填词本
             sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, FontSize = 21, Caption = "点击原文中的单词查义" };
             results.Children.Add(Ui.Card(Ui.Stack(18, sentence.Body, sentence.Footer), 22));
+            sentence.Changed += () =>
+            {
+                if (version == current && sentence?.Translation is { Length: > 0 } result && result != translated)
+                    RecordResult(entry, result);
+            };
             sentence.SetText(text, translate);
         }
         else
@@ -253,46 +295,113 @@ internal sealed class LookupPage : AppPage
                 sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, PhraseHeading = true };
                 sentence.SetText(text, false);
             }
+            if (WordLookup.Local(text, pair.Source) is { } local) RecordResult(entry, local.FirstSense);
             results.Children.Add(LearningViews.WordDetails(text, Save, () => current == version, phraseHeading: sentence?.Body));
             if (AskPresets.IsTerm(text)) results.Children.Add(AskCard.Inline(text));
         }
         Motion.Enter(results.Children.Cast<UIElement>(), 8, 28, 180);
     }
 
-    private void Remember(string text, int selectedMode)
+    private async Task RenderTranslation(Query entry, TextDirection pair, int current)
     {
-        recent.RemoveAll(item => item.Text == text && item.Mode == selectedMode);
-        recent.Insert(0, (text, selectedMode));
-        position = 0;
-        UpdateArrows();
-        if (recent.Count > 8) recent.RemoveAt(8);
-        var menu = new MenuFlyout();
-        var resume = new MenuFlyoutItem { Text = "回到未提交的输入", Visibility = Visibility.Collapsed };
-        resume.Click += (_, _) => BrowseTo(-1);
-        menu.Opening += (_, _) => resume.Visibility = unsent is { Text.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        menu.Items.Add(resume);
-        foreach (var item in recent)
+        var text = entry.Text;
+        var route = TextDirection.Name(pair.Source) + "  →  " + TextDirection.Name(pair.Target);
+        var body = Ui.Stack(12, Ui.Caption(route));
+        results.Children.Add(Ui.Card(body, 20));
+        if (pair.Source == pair.Target)
         {
-            var option = new MenuFlyoutItem { Text = item.Text.Length > 42 ? item.Text[..42] + "…" : item.Text };
-            Ui.AutomationName(option, "历史查询 " + option.Text);
-            option.Click += (_, _) =>
-            {
-                var index = recent.IndexOf(item);
-                if (index >= 0) BrowseTo(index);
-            };
-            menu.Items.Add(option);
+            body.Children.Add(Ui.Body2("原文和译文语言相同，换一个目标语言就能翻译。"));
+            return;
         }
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var clear = new MenuFlyoutItem { Text = "清空本次查询" };
-        clear.Click += (_, _) =>
+        using var request = new CancellationTokenSource();
+        translating = request;
+        var pending = Ui.WithAction(Ui.Body2("正在翻译…"), Ui.Link("停止", request.Cancel));
+        body.Children.Add(pending);
+        try
         {
-            if (unsent is { Text.Length: > 0 }) BrowseTo(-1);
-            recent.Clear(); position = -1; unsent = null;
-            UpdateArrows(); history.Flyout = null; history.IsEnabled = false;
+            var result = entry.Result;
+            if (result.Length == 0)
+            {
+                if (!App.Settings.Flag("flowword.onlineTranslation.v1") && pair.Source == "en" && pair.ChineseTarget && WordLookup.Local(text, "en") is { } local)
+                    result = TextDirection.Chinese(local.Meaning, pair.Target);
+                else result = await pair.Translate(text, request.Token);
+            }
+            if (version != current || request.IsCancellationRequested) return;
+            RecordResult(entry, result);
+            if (pair.ChineseSource && !pair.ChineseTarget && result.Length <= 2000)
+            {
+                var main = InteractiveLine(result, pair.Target);
+                Ui.AutomationName(main, "译文 " + result);
+                body.Children.Add(main);
+            }
+            else
+            {
+                var main = Ui.Text(result, 23, Microsoft.UI.Text.FontWeights.SemiBold);
+                main.IsTextSelectionEnabled = true;
+                Ui.AutomationName(main, "译文 " + result);
+                body.Children.Add(main);
+            }
+            var copy = Ui.Button("复制译文", "\uE8C8", () => { ClipboardGrab.WriteText(result); App.Shell?.Notice("译文已复制", false); });
+            var actions = Ui.Wrap(8, copy);
+            if (!pair.ChineseTarget) actions.Children.Add(LearningViews.SpeakButton(result, pair.Target));
+            if (!pair.ChineseSource || !pair.ChineseTarget)
+            {
+                var term = pair.ChineseSource ? result : text;
+                var meaning = pair.ChineseSource ? text : result;
+                var code = pair.ChineseSource ? pair.Target : pair.Source;
+                if (term.Length <= 2000)
+                {
+                    var add = Ui.Button("加入单词本", "\uE734");
+                    add.Click += async (_, _) =>
+                    {
+                        add.IsEnabled = false;
+                        var kind = term.Length > 150 || Regex.IsMatch(term, @"[.!?。！？]$") ? "sentence" : term.Contains(' ') ? "phrase" : "word";
+                        if (await Save(term, meaning, kind, code)) add.Content = Ui.Text("已收藏");
+                        else add.IsEnabled = true;
+                    };
+                    actions.Children.Add(add);
+                }
+            }
+            body.Children.Add(actions);
+        }
+        catch (Exception error)
+        {
+            if (version != current || request.IsCancellationRequested) return;
+            body.Children.Add(Ui.Body2(error.Message));
+            body.Children.Add(Ui.Wrap(12, Ui.Link("重试", () => Run(text)), Ui.Link("翻译设置", () => App.Shell?.Open("settings", "model"))));
+        }
+        finally
+        {
+            if (translating == request)
+            {
+                translating = null;
+                body.Children.Remove(pending);
+                if (request.IsCancellationRequested)
+                    body.Children.Add(Ui.WithAction(Ui.Caption("翻译已停止"), Ui.Link("重试", () => Run(text))));
+            }
+        }
+        if (version == current && !pair.ChineseSource)
+            results.Children.Add(Ui.Card(Ui.Stack(8, Ui.Caption("原文 · 点词查义"), InteractiveLine(text, pair.Source)), 18));
+    }
+
+    private StackPanel InteractiveLine(string text, string language)
+    {
+        sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, PhraseHeading = true };
+        sentence.SetText(text, false, language: language);
+        return sentence.Body;
+    }
+
+    internal JsonObject TestStatus(JsonObject command)
+    {
+        if (command["source"] is not null && command["target"] is not null)
+            direction.TestSelection(command["source"]!.ToString(), command["target"]!.ToString());
+        return new JsonObject
+        {
+            ["ok"] = true, ["text"] = field.Text, ["direction"] = direction.Value.ToJson(),
+            ["target"] = direction.Value.Resolve(field.Text).Target, ["result"] = translated,
+            ["count"] = recent.Count, ["saved"] = persistQueries, ["record"] = recordQueries,
+            ["working"] = translating is not null, ["global"] = LearningLanguages.Current(),
         };
-        menu.Items.Add(clear);
-        history.Flyout = menu;
-        history.IsEnabled = true;
     }
 
     private static async Task<bool> Save(string text, string meaning, string kind, string language)

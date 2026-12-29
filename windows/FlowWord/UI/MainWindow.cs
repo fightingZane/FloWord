@@ -36,6 +36,9 @@ internal sealed class MainWindow : Window
     };
     public new bool Visible => AppWindow.IsVisible;
     internal ReviewPage? ActiveReview => host.Child as ReviewPage;
+    internal LookupPage? ActiveLookup => host.Child as LookupPage;
+    internal bool SearchTipHidden => Content is Grid root && root.KeyboardAcceleratorPlacementMode == KeyboardAcceleratorPlacementMode.Hidden &&
+        root.KeyboardAccelerators.Any(key => key.Key == VirtualKey.K && key.Modifiers == VirtualKeyModifiers.Control);
     public string? BrowserUrl => BrowserPage.Current?.Url;
     public string? BrowserTitle => BrowserPage.Current?.PageTitle;
 
@@ -90,6 +93,8 @@ internal sealed class MainWindow : Window
             else if (host.Child is LookupPage lookup) lookup.FocusInput();
             else search.Focus(FocusState.Programmatic);
         };
+        // 快捷键挂在整页，WinUI 的默认提示会在任意空白处弹出。搜索框本身已标明 Ctrl + K。
+        root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         root.KeyboardAccelerators.Add(quickSearch);
 
         AddItem("home", "首页", "\uE80F");
@@ -221,12 +226,14 @@ internal sealed class MainWindow : Window
     {
         PaintWindow();
         var draft = (host.Child as HomePage)?.Draft;
+        var queryDraft = (host.Child as LookupPage)?.Draft;
         foreach (var tag in pages.Keys.Where(tag => tag is not ("browser" or "pdf")).ToList()) pages.Remove(tag);
         if (current is { } open && !pages.ContainsKey(open))
         {
             current = null;
             Navigate(open, open == "settings" ? "appearance" : null);
             if (draft is { Length: > 0 } && host.Child is HomePage home) home.RestoreDraft(draft);
+            if (queryDraft is { Length: > 0 } && host.Child is LookupPage lookup) lookup.RestoreDraft(queryDraft);
         }
     }
 

@@ -7,6 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { BridgeError, BRIDGE_ENDPOINT, MAX_BODY_BYTES, buildExecArguments, buildPrompt, createBridge, createCodexRunner, ensureLocalFiles, executeProcess,
   outputSchema, restrictedEnvironment, validateInput, validateOutput } from '../scripts/codex-bridge.mjs';
 
+test('只有翻译任务可使用双向译文语言，其他学习任务仍限制中文', () => {
+  const input = validateInput({ task: 'translate', sentence: '你好', sourceLanguage: 'zh-CN', targetLanguage: 'fr' });
+  assert.match(buildPrompt(input), /from Simplified Chinese into French/);
+  assert.equal(validateOutput({translation:'Bonjour'},input).translation,'Bonjour');
+  assert.throws(() => validateOutput({translation:'你好'},input));
+  assert.throws(() => validateOutput({translation:'<i>Bonjour</i>'},input));
+  assert.throws(() => validateInput({...input,targetLanguage:'other'}));
+  assert.throws(() => validateInput({...input,task:'lookup'}));
+  assert.throws(() => validateInput({...input,task:'context'}));
+});
+
 const PROJECT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 test('整段问答传入完整原文，原有术语长度限制仍生效', () => {
   const draft = { task: 'explain', sentence: 'Une bibliothèque ouverte. '.repeat(12), question: '解释这段话', length: 'brief', language: 'fr', targetLanguage: 'zh-TW' };

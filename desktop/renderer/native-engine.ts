@@ -1,7 +1,7 @@
 import { DEFAULT_PROVIDER, readProvider, saveProvider, validateProvider, type ProviderConfig } from '../../src/storage/provider';
 
 const bridge = (window as any).flowwordDesktop;
-const NATIVE_TYPES = new Set(['DESKTOP_REVIEW_CARDS', 'DESKTOP_EXAMPLE_CHECK', 'DESKTOP_BOOK_ENTRY', 'DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
+const NATIVE_TYPES = new Set(['DESKTOP_TRANSLATE_TEXT', 'DESKTOP_TRANSLATE_CANCEL', 'DESKTOP_REVIEW_CARDS', 'DESKTOP_EXAMPLE_CHECK', 'DESKTOP_BOOK_ENTRY', 'DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
 
 // providerPublic 读取模型配置并去掉密钥，只告诉界面是否已保存过密钥
 async function providerPublic() {
@@ -86,6 +86,11 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
   if (!message || !NATIVE_TYPES.has(message.type)) return undefined;
   try {
     switch (message.type) {
+      case 'DESKTOP_TRANSLATE_TEXT':
+      case 'DESKTOP_TRANSLATE_CANCEL': {
+        const { handleTextTranslation } = await import('./native-translation');
+        return await handleTextTranslation(message);
+      }
       case 'DESKTOP_REVIEW_CARDS': {
         const { reviewWithExamples } = await import('../../src/storage/archive');
         const { studyExamples, sentenceQuiz, starterCards } = await import('./native-sentences');

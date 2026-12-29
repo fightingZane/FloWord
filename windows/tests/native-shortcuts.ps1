@@ -85,16 +85,16 @@ try {
   Add-UxCheck '回看上一条后可回到未提交的草稿' ($last -eq 'forest' -and $draft -ceq 'I want to keep this draft' -and !(Find-UxElement $main '下一条查询').Current.IsEnabled) $draft
   [void](Invoke-UxCommand @{type='resize-main';width=[int](560*$scale);height=[int](480*$scale)})
   Start-Sleep -Milliseconds 400
-  $inside=@('上一条查询','下一条查询','本次查询','查询模式') | ForEach-Object {
+  $inside=@('上一条查询','下一条查询','查词历史','查询模式') | ForEach-Object {
     $rect=(Find-UxElement $main $_).Current.BoundingRectangle
     $rect.Width -gt 0 -and $main.Current.BoundingRectangle.Contains($rect)
   }
   Add-UxCheck '小窗口能完整显示查词历史和模式控件' ($inside -notcontains $false) '560 × 480'
   Save-UxShot $main 'lookup-small'
-  Invoke-UxButton $main '本次查询'
+  Invoke-UxButton $main '查词历史'
   Invoke-QueryMenuItem '历史查询 river'
   $chosen=Get-InputValue '查词或翻译输入'
-  Invoke-UxButton $main '本次查询'
+  Invoke-UxButton $main '查词历史'
   Invoke-QueryMenuItem '回到未提交的输入'
   $restored=Get-InputValue '查词或翻译输入'
   Add-UxCheck '从历史菜单打开旧查询也能直接回到未发的草稿' ($chosen -eq 'river' -and $restored -ceq $draft) "$chosen / $restored"
