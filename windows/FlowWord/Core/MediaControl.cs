@@ -164,6 +164,16 @@ internal static class MediaControl
         catch { return false; }
     }
 
+    public static async Task<GlobalSystemMediaTransportControlsSession?> CurrentTimeline()
+    {
+        try
+        {
+            var manager = await Manager();
+            return manager?.GetSessions().FirstOrDefault(Playing) ?? manager?.GetCurrentSession();
+        }
+        catch { return null; }
+    }
+
     public static async Task<double?> ActivePositionAsync()
     {
         try

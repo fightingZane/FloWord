@@ -13,7 +13,8 @@ internal sealed class VideoPage : AppPage
     private readonly StackPanel root = Ui.Stack(18);
     private readonly StackPanel statusCard = Ui.Stack(8);
     private readonly StackPanel recent = Ui.Stack(6);
-    private readonly Button liveToggle;
+    private readonly Button liveToggle, stream;
+    private readonly ComboBox source = new() { MinWidth = 148 };
     private int recentVersion;
     private Action? bridgeHandler;
     private Action<JsonObject>? settingsHandler;
@@ -27,10 +28,19 @@ internal sealed class VideoPage : AppPage
         liveToggle = Ui.Button("开启听写模式", "\uE90A", async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); });
         var player = FeatureOptions.ShortcutLink("toggle-playback", "暂停 / 继续");
         var replay = FeatureOptions.ShortcutLink("repeat-sentence", "重听本句");
-        var intro = Ui.Stack(10, Ui.Subtitle("点一下悬浮球，听懂这一句"),
-            Ui.Body2("播放时点一下看字幕和译文，再点继续。点单词可以看它在这句话里的用法。"),
-            Ui.Wrap(8, player, replay));
-        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 212), 20));
+        source.Items.Add("电脑声音转文字");
+        source.Items.Add("字幕文件");
+        source.SelectedIndex = 0;
+        Ui.AutomationName(source, "实时翻译来源");
+        stream = Ui.Button("开始实时翻译", "\uE768", async () => await LiveTranslation.Toggle(source.SelectedIndex == 1), accent: true);
+        var info = Ui.Body2("播放视频时实时显示原文与译文。先在 Windows 实时字幕中选好语音包。");
+        source.SelectionChanged += (_, _) => info.Text = source.SelectedIndex == 1
+            ? "跟随当前字幕文件或选择本机字幕，按时间轴预译后两句。"
+            : "播放视频时实时显示原文与译文。先在 Windows 实时字幕中选好语音包。";
+        var intro = Ui.Stack(9, Ui.Subtitle("悬浮双语字幕"), info, Ui.Wrap(8, source, stream),
+            Ui.Caption("开始后将字幕文字发送至已配置的翻译服务，可能计费。声音转写在本机完成。"));
+        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 192), 20));
+        root.Children.Add(Ui.Wrap(8, Ui.Strong("点悬浮球暂停查词", 15), player, replay));
         var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
         var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
         Ui.AutomationName(more, "视频字幕全部选项");
@@ -52,6 +62,7 @@ internal sealed class VideoPage : AppPage
 
         Loaded += (_, _) =>
         {
+            LiveTranslation.Changed += RefreshStatus;
             BrowserBridge.StatusChanged += bridgeHandler;
             App.Settings.Changed += settingsHandler;
             App.Engine.Event += engineHandler;
@@ -60,6 +71,7 @@ internal sealed class VideoPage : AppPage
         };
         Unloaded += (_, _) =>
         {
+            LiveTranslation.Changed -= RefreshStatus;
             BrowserBridge.StatusChanged -= bridgeHandler;
             App.Settings.Changed -= settingsHandler;
             App.Engine.Event -= engineHandler;
@@ -75,6 +87,10 @@ internal sealed class VideoPage : AppPage
     private void RefreshStatus()
     {
         statusCard.Children.Clear();
+        source.IsEnabled = !LiveTranslation.Active;
+        stream.Content = Ui.Row(8, Ui.Icon(LiveTranslation.Active ? "\uE71A" : "\uE768", 15), Ui.Text(LiveTranslation.Active ? "停止实时翻译" : "开始实时翻译"));
+        Ui.AutomationName(stream, LiveTranslation.Active ? "停止实时翻译" : "开始实时翻译");
+        liveToggle.IsEnabled = !LiveCaptionMode.Relaying;
         liveToggle.Content = Ui.Row(8, Ui.Icon("\uE90A", 16), new TextBlock { Text = LiveCaptionMode.ManualActive ? "停止听写模式" : "开启听写模式", VerticalAlignment = VerticalAlignment.Center });
 
         // 1. 浏览器扩展
@@ -114,6 +130,7 @@ internal sealed class VideoPage : AppPage
         var win11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
         var liveState = !win11
             ? "需要 Windows 11 22H2 或更新版本"
+            : LiveCaptionMode.Relaying ? "电脑声音实时翻译中"
             : LiveCaptionMode.ManualActive
                 ? "听写模式运行中（底部字幕条已显示）"
                 : LiveCaptionMode.Active

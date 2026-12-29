@@ -119,7 +119,7 @@ public partial class App : Application
     internal static void Quit()
     {
         UpdateService.ApplyOnExit();
-        BrowserBridge.Stop(); LiveCaptionMode.Stop(); Hotkeys.UnregisterAll(); Host.WatchClipboard(false); Host.RemoveTray(); CodexBridge.Stop();
+        BrowserBridge.Stop(); LiveTranslation.Stop(); LiveCaptionMode.Stop(); Hotkeys.UnregisterAll(); Host.WatchClipboard(false); Host.RemoveTray(); CodexBridge.Stop();
         Ball?.Close(); Shell?.Quit();
         ReleaseInstance();
         Current.Exit();

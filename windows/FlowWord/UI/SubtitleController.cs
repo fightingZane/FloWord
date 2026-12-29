@@ -73,6 +73,8 @@ internal sealed class SubtitleController
         BrowserBridge.SiteAuthorized += grant => _ = RetryAuthorizedSite(grant);
     }
 
+    internal (SubtitleFiles.Track Track, PlayerLink.Session Session)? LinkedTrack =>
+        CardOpen && loadedTrack is not null && player is not null && player.Connected ? (loadedTrack, player) : null;
     public bool CardOpen => card?.IsOpen == true;
     public bool IsActive => CardOpen || extensionControlled;
     public string LastMethod { get; private set; } = "";
