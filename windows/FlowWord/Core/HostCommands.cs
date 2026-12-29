@@ -16,6 +16,8 @@ internal static class HostCommands
     public static async Task<JsonNode?> Trusted(CoreWebView2 page, string command, JsonNode? value)
     {
         var settings = App.Settings;
+        if (command.StartsWith("pdf:", StringComparison.Ordinal))
+            return await UI.Pages.PdfPage.Handle(page, command, value as JsonObject ?? new JsonObject());
         switch (command)
         {
             case "service:result": App.Engine.Resolve(value); return null;

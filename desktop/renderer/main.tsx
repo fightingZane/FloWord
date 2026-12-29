@@ -14,6 +14,7 @@ const DesktopSettingsPage = lazy(() => import('./DesktopSettings').then((m) => (
 const DesktopWordbook = lazy(() => import('./DesktopWordbook').then((m) => ({ default: m.DesktopWordbook })));
 const DesktopCapture = lazy(() => import('./DesktopCapture').then((m) => ({ default: m.DesktopCapture })));
 const DesktopCaptureCard = lazy(() => import('./DesktopCaptureCard').then((m) => ({ default: m.DesktopCaptureCard })));
+const NativePdf = lazy(() => import('./NativePdf').then(m => ({default:m.NativePdf})));
 const PdfReader = lazy(() => import('../../entrypoints/pdf/main').then((m) => ({ default: m.PdfReader })));
 
 // DesktopPdf 在独立窗口显示 PDF 阅读器，无参数，窗口按钮颜色跟随阅读主题
@@ -30,6 +31,7 @@ function App() {
   if (mode === 'capture') return <Suspense fallback={null}><DesktopCapture /></Suspense>;
   if (mode === 'card') return <Suspense fallback={null}><DesktopCaptureCard /></Suspense>;
   if (mode === 'wordbook') return <Suspense fallback={loading('正在打开单词本…')}><DesktopWordbook /></Suspense>;
+  if (mode === 'pdf' && new URLSearchParams(location.search).get('native') === '1') return <Suspense fallback={null}><NativePdf /></Suspense>;
   if (mode === 'pdf') return <Suspense fallback={loading('正在打开本地 PDF 阅读器…')}><DesktopPdf /></Suspense>;
   if (mode === 'settings') return <Suspense fallback={loading('正在读取桌面设置…')}><DesktopSettingsPage /></Suspense>;
   return <Suspense fallback={loading('正在准备 FloWord…')}><DesktopHome /></Suspense>;

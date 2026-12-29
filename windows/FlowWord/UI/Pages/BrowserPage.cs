@@ -85,25 +85,3 @@ internal sealed class BrowserPage : AppPage
         web.CoreWebView2.Navigate(uri.AbsoluteUri);
     }
 }
-
-// PdfPage 本地 PDF 阅读：复用原有阅读器，选择文件后读取文字、选文翻译、按页码跳转；文件不上传
-internal sealed class PdfPage : AppPage
-{
-    private readonly WebView2 web = new();
-    private Task? ready;
-
-    public PdfPage()
-    {
-        NavigationCacheMode = NavigationCacheMode.Required;
-        Content = web;
-        Loaded += (_, _) => ready ??= Init();
-    }
-
-    private async Task Init()
-    {
-        var env = await App.Engine.EnsureEnvironment();
-        await web.EnsureCoreWebView2Async(env);
-        await App.Engine.ConfigureTrusted(web.CoreWebView2);
-        web.CoreWebView2.Navigate(Engine.TrustedOrigin + "/index.html?mode=pdf");
-    }
-}

@@ -1,0 +1,114 @@
+/* 原页固定为纸张颜色。阅读器背景、操作和译文区跟随桌面主题。 */
+.np-reader, .np-reader * { box-sizing: border-box; }
+.np-reader {
+  --ink:#192636; --muted:#455568; --on-accent:#fff; --panel:#ffffffb8; --hover:#ffffffcb;
+  --border:#10255126; --control:#ffffff9e; color-scheme:light;
+  display:flex; flex-direction:column; gap:14px; height:100vh; padding:clamp(16px,3vw,34px);
+  background:var(--pdf-bg); color:var(--ink); font:14px/1.5 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei",sans-serif;
+}
+.np-reader[data-dark=true] {
+  --ink:#f5f8fc; --muted:#d0d6e0; --on-accent:#0b1824; --panel:#1018256b;
+  --border:#ffffff24; --hover:#ffffff17; --control:#ffffff0f; color-scheme:dark;
+}
+.np-reader :is(h1,h2,p){margin:0;}
+.np-reader h1 { font-size:26px; font-weight:650; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+.np-reader h2 { font-size:22px; font-weight:610; }
+.np-reader>header,.np-bar,.np-toolbar,.np-tools { display:flex; align-items:center; gap:8px; }
+.np-reader>header,.np-bar,.np-toolbar { justify-content:space-between; flex-wrap:wrap; }
+.np-reader>header h1 { min-width:95px; }
+.np-reader .np-tools{ flex-wrap:wrap; gap:6px; }
+.np-reader :where(button,select,input:not([type=file]):not([type=checkbox])),.np-upload {
+  font:inherit; color:inherit; border:1px solid var(--border); border-radius:6px; background:var(--control);
+  min-height:33px; padding:5px 12px; display:inline-flex; align-items:center; justify-content:center;
+  gap:7px; cursor:pointer; transition:background .14s;
+}
+.np-reader select option { background:var(--pdf-base); color:var(--ink); }
+.np-reader input:not([type=file]):not([type=checkbox]) { text-align:center; width:54px; padding-inline:4px; cursor:text; }
+.np-reader :where(button:not(:disabled),select):hover,.np-upload:hover {background:var(--hover);}
+.np-reader .primary,.np-reader button.primary:hover,.np-reader .np-upload.primary:hover { background:var(--pdf-accent); color:var(--on-accent); font-weight:600; border-color:transparent; }
+.np-reader .primary:hover { filter:brightness(1.05); }
+.np-reader :is(button,select):disabled { opacity:.5; cursor:default; }
+.np-reader :focus-visible,.np-reader .np-upload:focus-within { outline:2px solid var(--pdf-accent); outline-offset:2px; }
+.np-upload { position:relative; overflow:hidden; }
+.np-upload input {position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer;}
+.np-empty {
+  flex:1; align-self:center; width:min(100%,860px); margin:10px auto 0; min-height:245px;
+  display:flex; align-items:center; flex-direction:column; justify-content:center; gap:11px; text-align:center;
+  border-radius:20px; border:1px dashed color-mix(in srgb,var(--pdf-accent) 46%,transparent);
+  background:var(--panel);
+}
+.np-empty .np-upload { margin-top:13px; padding:10px 21px; font-size:16px; }
+.np-empty p,.np-empty small,.np-reader>footer { color:var(--muted); }
+.np-empty small { font-size:12px; }
+.np-reader>footer {font-size:13px; min-height:20px; text-align:center; overflow-wrap:anywhere; }
+.np-book { display:flex; padding:12px 0 20px; gap:3px; color:var(--pdf-accent); }
+.np-book span { display:flex; flex-direction:column; gap:6px; width:73px; padding:8px 12px 14px; border-radius:12px 3px 3px 12px; border:1px solid currentColor; background:color-mix(in srgb,currentColor 9%,transparent); transform:skewY(6deg); }
+.np-book span+span { transform:skewY(-6deg); border-radius:3px 12px 12px 3px; }
+.np-book b { font-size:20px; }
+.np-book i { height:3px; background:currentColor; opacity:.5; border-radius:4px; }
+.np-book i:last-child { width:72%; }
+.np-comparison { display:grid; flex:1; min-height:200px; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; }
+.np-comparison>section { display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--border); border-radius:12px; overflow:hidden; }
+.np-bar { border-bottom:1px solid var(--border); padding:8px 14px; min-height:46px; }
+.np-bar label { color:var(--muted); font-size:13px; display:inline-flex; gap:5px; align-items:center; }
+.np-bar input { margin:0; accent-color:var(--pdf-accent); }
+.np-reader .np-bar button { background:transparent; border:0; padding:3px 7px; min-height:29px; }
+.np-scroll { flex:1; min-height:0; padding:12px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.np-original { background:#2535520c; }
+.np-frame { width:100%; min-width:0; }
+.np-paper { position:relative; line-height:0; margin:auto; background:white; box-shadow:0 4px 16px #00133022; }
+.np-paper canvas { display:block; width:100%; height:100%; }
+.np-paper .textLayer {
+  position:absolute; inset:0; line-height:1; overflow:clip; text-align:initial; letter-spacing:normal; word-spacing:normal;
+  color-scheme:only light; forced-color-adjust:none; text-size-adjust:none; transform-origin:0 0;
+  --min-font-size:1; --text-scale-factor:calc(var(--total-scale-factor)*var(--min-font-size)); --min-font-size-inv:calc(1 / var(--min-font-size));
+}
+.np-paper .textLayer :is(span,br) {
+  position:absolute; white-space:pre; color:transparent; transform-origin:0 0; user-select:text;
+  --font-height:0; --scale-x:1; --rotate:0deg; font-size:calc(var(--text-scale-factor)*var(--font-height));
+  transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.np-paper [data-block] { cursor:pointer; }
+.np-paper [data-block]:hover { background:#aed4ff66; }
+.np-paper ::selection { background:#4595fd59; color:transparent; }
+.np-reader .np-paragraph {
+  width:100%; display:grid; grid-template-columns:22px 1fr; align-items:start; gap:8px; padding:11px 10px;
+  background:transparent; text-align:left; font-size:15px; line-height:1.75; overflow-wrap:anywhere;
+  margin:0 0 5px; border-color:transparent; white-space:pre-wrap;
+}
+.np-reader .np-paragraph small { color:var(--muted); font-size:12px; line-height:26px; }
+.np-reader .np-paragraph span { min-width:0; }
+.np-reader .np-paragraph[data-focus=true] { background:color-mix(in srgb,var(--pdf-accent) 12%,transparent); border-color:color-mix(in srgb,var(--pdf-accent) 40%,transparent); }
+.np-reader .np-paragraph[data-ready=true] { font-size:16px; cursor:text; user-select:text; }
+.np-reader .np-paragraph[data-ready=true] span { user-select:text; }
+.np-paragraph em { color:var(--pdf-accent); display:block; font-size:13px; font-style:normal; }
+.np-picked { border-radius:10px; border:1px solid var(--border); padding:8px 12px; margin-bottom:10px; }
+.np-picked p { margin:9px 0; line-height:1.7; overflow-wrap:anywhere; }
+.np-reader dialog { color:var(--ink); border:1px solid var(--border); border-radius:14px; background:var(--pdf-base); padding:24px; width:min(92vw,450px); }
+.np-reader dialog::backdrop {background:#0b162667;backdrop-filter:blur(6px);}
+.np-reader dialog p { margin-top:13px; line-height:1.65; }
+.np-reader dialog .np-tools {justify-content:end; margin-top:22px;}
+.np-print { display:none; }
+@media (max-width:750px) {
+  .np-reader { padding:14px; gap:9px; }
+  .np-reader h1 { font-size:20px; }
+  .np-reader .np-toolbar .np-tools { gap:4px; }
+  .np-reader :is(.np-toolbar,header,.np-bar) :is(button,select,.np-upload) { font-size:13px; padding-inline:7px; }
+  .np-comparison {gap:7px;}
+  .np-scroll {padding:7px;}
+  .np-reader .np-paragraph {grid-template-columns:16px 1fr; gap:4px; font-size:14px; padding:6px 4px;}
+}
+@media (max-width:510px) {
+  .np-comparison { grid-template-columns:1fr; grid-template-rows:minmax(200px,1fr) minmax(200px,1fr); min-height:410px; }
+  .np-reader { height:auto; min-height:100vh; }
+}
+@media (prefers-reduced-motion:reduce) { .np-reader * { transition:none!important; } }
+@media print {
+  @page { size:A4; margin:17mm; }
+  html[data-mode="pdf"],html[data-mode="pdf"] body,html[data-mode="pdf"] #root { display:block!important; height:auto!important; overflow:visible!important; background:#fff!important; margin:0!important; padding:0!important; color:#111!important; }
+  .np-reader { display:none!important; }
+  .np-print { display:block; color:#171e2c; font:12pt/1.85 "Microsoft YaHei","Yu Gothic","Malgun Gothic",sans-serif; overflow-wrap:anywhere; }
+  .np-print section+section { break-before:page; }
+  .np-print h1 { font-size:14pt; font-weight:600; border-bottom:1pt solid #b1bdce; padding-bottom:5mm; margin:0 0 6mm; break-after:avoid; }
+  .np-print p { margin:0 0 4mm; orphans:2; widows:2; white-space:pre-wrap; }
+}
