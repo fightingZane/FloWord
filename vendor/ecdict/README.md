@@ -1,11 +1,16 @@
-# 离线参考词典
+# 英语离线词典
 
-来源：https://github.com/skywind3000/ECDICT
+FloWord 使用 [ECDICT 的固定版本](https://github.com/skywind3000/ECDICT/tree/bc015ed2e24a7abef49fc6dbbb7fe32c1dadaf8b)，沿用上游 [MIT 许可](LICENSE)。词典提供通用义和音标，具体词义需结合原句判断。
 
-固定提交：bc015ed2e24a7abef49fc6dbbb7fe32c1dadaf8b
+[entries.json.gz](entries.json.gz) 收录 57,806 个词和短语。入选条目须有中文释义，同时满足词频条件（BNC 或当代词频前 100,000）或带有考试标签。版本及校验值见 [source.json](source.json)。
 
-遵循上游MIT许可证，完整授权文本见LICENSE。词义是词典通用参考，未按当前句消歧，可能有过时或不适合当前语境的义项
+## 构建与更新
 
-entries.json.gz是从该提交的ecdict.csv筛选的57806条英文词和短语，只保留中文释义和音标。筛选条件是BNC/当代词频排名前100000或带考试标签，删除没有中文释义的条目；源文件哈希在source.json
+正常构建会自动生成本地词典分片，无需联网下载词库。若需重新导入，将上述固定版本的 `ecdict.csv` 放在本目录，核对源文件校验值，再从仓库根目录运行以下命令。
 
-运行时按首两字母读随包分片，最多缓存六片，不下载词库、不上传查词文本。开发构建自动运行prepare-dictionary.mjs，无需网络。若需要重新导入，可先从固定提交下载ecdict.csv至本目录，再运行node scripts/import-ecdict.mjs
+```sh
+node scripts/import-ecdict.mjs
+node scripts/prepare-dictionary.mjs
+```
+
+查词时按前两个字母读取分片，最多缓存六片。离线查询不会上传查词文本。

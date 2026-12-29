@@ -27,7 +27,8 @@
 {
   "type": "FLOWWORD_EXPLAIN",
   "requestId": "explain-3f9c1a0b7d2e4c55",   // ^[a-zA-Z0-9-]{1,100}$，前端每次提问新生成
-  "term": "Transformer",                      // 1–80 字符，必须含英文字母
+  "term": "Transformer",                      // 1–80 字符，须含对应学习语言文字（默认英语须含英文字母）
+  "language": "en",                           // 可省略，省略按 "en"；须为学习语言范围内的代码（en|fr|de|es|ru|ja|ko）
   "context": "…the Transformer architecture relies on self-attention…", // 0–600 字符，可为空串
   "question": "「Transformer」是什么？先用一句话说清，再说明它在原句里指什么。", // 1–300 字，前端已把选项模板填好
   "history": [                                // 0–2 项，追问时才有；按时间先后
