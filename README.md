@@ -20,7 +20,13 @@
 | Chrome 或 Edge | 在桌面版引导里复制扩展目录，在浏览器扩展管理页加载已解压的扩展，再为目标网站授权。 |
 | 想先试一下 | 下载源码，解压后打开 [website/index.html](website/index.html)。示例可以离线点词、播放原句和练习填空。 |
 
-下载包以 [Releases](https://github.com/fightingZane/FloWord/releases) 的说明为准。点词浮层和新版语境练习已在 `master`，体验这些功能请[从源码构建](windows/README.md)。
+## Windows 源码版
+
+- **查词与翻译**　中外双向翻译，支持交换语言。查词历史可按原文或译文搜索。
+- **[悬浮双语字幕](website/assets/live.png)**　电脑声音在本机转成文字，再翻译。也可以加载字幕文件，拖动字幕条、调节不透明度。
+- **[PDF 对照阅读](website/assets/pdf.jpg)**　左边看原页，右边点段落翻译。全文翻译前先确认，可另存译文 PDF。
+
+体验以上功能和点词浮层，请[从源码构建](windows/README.md)。公开下载包的功能以 [Releases](https://github.com/fightingZane/FloWord/releases) 为准。
 
 英语词典和截图识别在本机运行。开启联网翻译或 AI 解析后，相关文字会发给你选择的服务，可能产生费用。词本保存在本地，换设备前请导出 JSON 备份。
 

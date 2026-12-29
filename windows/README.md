@@ -7,6 +7,9 @@
 将 ZIP 完整解压到可写目录，运行 `FlowWord.exe`。需要 Windows 10 19041 或更新的 x64 系统。启动失败时，检查 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)、[Windows App Runtime 1.8](https://learn.microsoft.com/zh-cn/windows/apps/windows-app-sdk/downloads-archive#windows-app-sdk-18) 和 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 - **查词**　按 `Ctrl + K` 输入原文，或在首页框选屏幕。全局按键可在「设置 → 快捷键」修改。
+- **互译**　「查词与翻译」支持简繁中文及英、法、德、西、俄、日、韩。中文默认译成主学语言，外语默认译成中文。点击中间的箭头交换方向。历史默认只在当前会话，勾选「退出后保留在本机」才会跨次保存。
+- **实时字幕**　「视频字幕 → 电脑声音转文字 → 开始实时翻译」。首次使用可按 `Win + Ctrl + L` 安装 [Windows 11 实时字幕](https://support.microsoft.com/zh-cn/accessibility/windows/use-live-captions-to-better-understand-audio)语言包。也可选「字幕文件」。按住字幕拖动，移入后调整语言和不透明度。
+- **PDF**　打开原文件后点段落、翻本页或确认全文翻译。选择「另存译文 PDF」并指定文件夹，输出按原页编号排列。无文字的扫描页需要先识别。
 - **点词**　当前源码版支持逐词点击。鼠标停在单词或释义上时可朗读、收藏，移开两者后收起。按 `Esc` 也能收起。
 - **复习**　在「复习」里用原句填空、选义或听写。进入自由练习可单独练一组词。
 - **备份**　默认数据目录为 `%LOCALAPPDATA%\FlowWord\App`。换机前导出 JSON，桌面版和扩展各自保存数据。
@@ -31,8 +34,10 @@ npm run native:publish
 npm run verify:quick
 $exe = (Resolve-Path '.\windows\publish\FlowWord.exe').Path
 npm run native:test:word-context -- -Exe $exe
+npm run native:test:translation -- -Exe $exe
+npm run native:test:pdf -- -Exe $exe
 ```
 
-点词测试使用固定字幕、隔离资料和本机 HTTPS 模拟回答。需要可用的桌面会话和 OpenSSL。更多专项见[测试脚本](tests/)与[测试报告](../TEST_REPORT.md)。
+点词测试使用固定字幕、隔离资料和本机 HTTPS 模拟回答。需要可用的桌面会话和 OpenSSL。PDF 专项另需 Python 和 ReportLab。更多专项见[测试脚本](tests/)与[测试报告](../TEST_REPORT.md)。
 
 [WinUI 入口](FlowWord/App.xaml.cs) · [取词卡](FlowWord/UI/ResultCard.cs) · [点词浮层](FlowWord/UI/WordTip.cs) · [字幕](FlowWord/UI/SubtitleController.cs) · [复习](FlowWord/UI/Pages/ReviewPage.cs) · [后台学习引擎](../desktop/renderer/native-engine.ts)

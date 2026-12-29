@@ -4,6 +4,8 @@
 
 ## 原生 Windows 版
 
+查词、字幕与 PDF 的翻译方向由 `TextDirection` 解析，不改动全局学习偏好。查词记录默认留在会话中。实时字幕使用 Windows 听写或本地字幕轨道，`CaptionTranslator` 只保留当前句和两条预译。原生 PDF 阅读器使用 PDF.js 绘制原页，WebView2 单独输出译文文件。
+
 本地构建 `410544af` 增加下列交互，后续 `f3a978c1` 增至 20 套渐变配色并提供深浅筛选。构建 `72976dc9` 用 `WordTip` 在正文上层展示[单词释义](../../website/assets/words.png)，移开后自动收起。
 
 - 原文点词使用 `WordPanel` 和 `WordInSentence`，沿用已有词典、表达解释和讲解服务。日语及韩语优先用 [Windows 分词器](https://learn.microsoft.com/en-us/uwp/api/windows.data.text.wordssegmenter?view=winrt-26100)。重复词的桌面语境可保存 `wordStart`，未附位置的旧数据仍用原来的匹配规则。
