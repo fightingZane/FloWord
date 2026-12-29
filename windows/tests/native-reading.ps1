@@ -105,13 +105,21 @@ The end.
   $second=Invoke-UxCommand @{type=$slot;action='tick';position=3.1}
   Add-UxCheck '时间轴仅预取后两句，进入下一句直接读取' ($first.requests -eq 3 -and $second.reused -eq 1 -and $second.translation -eq '下一行。' -and $second.requests -eq 4) "$([math]::Round($second.dispatchMs,2)) ms / 请求 $($first.requests)→$($second.requests)，复用 $($second.reused)"
   Save-UxShot $overlay 'timeline'
-  [void](Invoke-UxCommand @{type=$slot;action='tick';position=10.0})
+  [void](Invoke-UxCommand @{type=$slot;controls=$true})
+  Invoke-UxButton $overlay '上一句字幕'
+  $earlier=Invoke-UxCommand @{type=$slot}
+  Add-UxCheck '上一句进入回看，并且可复制完整双语' ($earlier.held -and $earlier.original -eq 'One clear sentence.' -and $earlier.copyText -match '一句清楚的话。') $earlier.original
+  Invoke-UxButton $overlay '下一句字幕'
+  $held=Invoke-UxCommand @{type=$slot;action='tick';position=10.0}
+  Add-UxCheck '回看中后台仍能跟上播放，屏幕保持原句' ($held.held -and $held.original -eq 'The next line.' -and $held.translation -eq '下一行。') $held.original
+  Save-UxShot $overlay 'held'
+  Invoke-UxButton $overlay '回到实时'
   $skip=Wait-Reading $slot {param($s) $s.translation -eq '结束了。'}
   Add-UxCheck '跳过一条后与当前时间同步' ($skip.original -ceq 'The end.') $skip.original
   [void](Invoke-UxCommand @{type=$slot;controls=$true})
   Invoke-UxButton $overlay '关闭实时字幕'
   $closed=Invoke-UxCommand @{type=$slot}
-  Add-UxCheck '关闭时停止任务并清空字幕' (!$closed.visible -and !$closed.active -and !$closed.original) '已停止'
+  Add-UxCheck '关闭时停止任务并清空字幕' (!$closed.visible -and !$closed.active -and !$closed.original -and !$closed.savedLines -and !$closed.copyText) '已停止'
 }
 
 function Check-Pdf {

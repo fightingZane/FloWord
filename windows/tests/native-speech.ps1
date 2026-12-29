@@ -92,6 +92,14 @@ function Test-LocalSpeech {
   Add-UxCheck '静音不生成字幕、不请求翻译' ($silent.active -and !$silent.speech.count -and !$silent.requests -and !$silent.original) "$($silent.requests) 次"
   Stop-SpeechSample
 
+  Invoke-UxButton $main '字幕纠错'
+  $pattern=[System.Windows.Automation.ValuePattern]::Pattern
+  (Find-UxElement $main '听写出来的词').GetCurrentPattern($pattern).SetValue('美丽')
+  (Find-UxElement $main '正确写法').GetCurrentPattern($pattern).SetValue('秀丽')
+  Invoke-UxButton $main '保存纠错'
+  [void](Find-UxElement $main '移除纠错 美丽')
+  Save-UxShot $main 'caption-terms'
+  Invoke-UxButton $main '关闭字幕纠错'
   New-SpeechSample 'zh' '你好，欢迎来到美丽的中国。' 44100
   [void](Invoke-UxCommand @{type='settings';patch=@{'flowword.onlineTranslation.v1'=$false;'native.captionDirection'=@{source='zh-CN';target='en'}}})
   Start-Sleep -Milliseconds 200
@@ -100,7 +108,12 @@ function Test-LocalSpeech {
   $chinese=Wait-Speech {param($s) $s.speech.finals -gt 0 -and $s.original -match '中国'}
   $chinese|ConvertTo-Json -Depth 6|Set-Content -LiteralPath "$Out/chinese.json" -Encoding utf8
   Add-UxCheck '44.1 kHz 中文识别，联网关闭仍显示简体原文' ($chinese.original -match '你好|欢迎' -and $chinese.original -match '中国' -and !$chinese.requests -and $chinese.speech.format -eq 'PCM16') $chinese.original
+  Add-UxCheck '本机语音输出按用户纠错词表替换，离线不发请求' ($chinese.original -match '秀丽' -and !$chinese.requests) $chinese.original
   Stop-SpeechSample
+  Invoke-UxButton $main '字幕纠错'
+  Invoke-UxButton $main '移除纠错 美丽'
+  Add-UxCheck '移除纠错后列表及时更新' (!(Find-UxElement $main '移除纠错 美丽' 0)) '已移除'
+  Invoke-UxButton $main '关闭字幕纠错'
   Invoke-UxButton $main '开始实时翻译'
   [void](Wait-Speech {param($s) $s.speech.activeFixtures -gt 0})
   Stop-SpeechSample
