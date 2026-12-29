@@ -60,7 +60,11 @@ export function validateContext(raw: LearningContext, strict = false): LearningC
       typeof raw.sentence !== 'string' || !raw.sentence.trim() || raw.sentence.length > 2000 ||
       (raw.title !== undefined && (typeof raw.title !== 'string' || raw.title.length > 300)) ||
       (raw.translation !== undefined && (typeof raw.translation !== 'string' || raw.translation.length > 6000))) throw new Error('桌面来源语境无效');
+    if (raw.wordStart !== undefined && (!Number.isSafeInteger(raw.wordStart) || raw.wordStart < 0 ||
+        raw.wordStart >= raw.sentence.length || !/^\p{L}/u.test(raw.sentence.slice(raw.wordStart))))
+      throw new Error('桌面词语位置无效');
     return { sentence: raw.sentence, source: { kind, desktop: validateDesktopSource(raw.source?.desktop) },
+      ...(raw.wordStart !== undefined ? { wordStart: raw.wordStart } : {}),
       ...(raw.time !== undefined ? { time: raw.time } : {}), ...(raw.title !== undefined ? { title: raw.title } : {}),
       ...(raw.translation !== undefined ? { translation: raw.translation } : {}) };
   }
@@ -82,7 +86,7 @@ export function validateContext(raw: LearningContext, strict = false): LearningC
 // contextIdentity 为context生成摘要去重键，网页采用URL和选文前后文，不伪造零秒
 // 视频保留原URL媒体键时间原句组合，网页重复句可由quote前后文区分
 export function contextIdentity(context: LearningContext): string {
-  if (sourceKind(context) === 'desktop') return JSON.stringify(['desktop', context.source?.desktop, context.title, context.time, context.sentence]);
+  if (sourceKind(context) === 'desktop') return JSON.stringify(['desktop', context.source?.desktop, context.title, context.time, context.sentence, ...(context.wordStart === undefined ? [] : [context.wordStart])]);
   return sourceKind(context) === 'web' ? JSON.stringify(['web', context.url, context.sentence, context.source?.quote])
     : JSON.stringify(['video', context.url, context.videoKey, context.time, context.sentence]);
 }

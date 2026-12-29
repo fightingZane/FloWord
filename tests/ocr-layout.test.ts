@@ -23,6 +23,43 @@ describe('splitSentences', () => {
 });
 
 describe('ocr-layout', () => {
+  it('整理被拆开的标点、软连字符和不可见排版符，同时保留段落与原文单位', () => {
+    const input = 'This ﬁle is inter\u00ad\nnational , and it\u200bs name is NextTodo .\n\nPlease keep ( this ) visible !';
+    const layout = layoutOcrText(input);
+    expect(layout.text).toBe('This file is international, and its name is NextTodo.\n\nPlease keep (this) visible!');
+    expect(layout.units.map(u => u.text)).toEqual(['This file is international, and its name is NextTodo.', 'Please keep (this) visible!']);
+    expect(layout.blocks.map(b => b.text)).toEqual(layout.units.map(u => u.text));
+    expect(layoutOcrText(layout.text).text).toBe(layout.text);
+  });
+
+  it('保留路径和代码内的分隔符、引号与连续空格', () => {
+    const code = 'const id = "x  :  9";\n    return id;';
+    const file = 'C:\\Users\\A  B\\NextTodo\\README.md';
+    const uri = 'https://example.org/docs/a.b?v=2.1';
+    const result = layoutOcrText([code, file, uri].join('\n'));
+    expect(result.text).toBe([code, file, uri].join('\n'));
+    expect(result.units.every(unit => !unit.translatable)).toBe(true);
+    expect(layoutOcrText('NextTodo').text).toBe('NextTodo');
+    expect(layoutOcrText('A project').text).toBe('A project');
+    expect(layoutOcrText('const sum = 1;\n\treturn sum;').text).toBe('const sum = 1;\n\treturn sum;');
+    expect(layoutOcrText('The ratio is 3.14 / 2.').text).toBe('The ratio is 3.14 / 2.');
+  });
+
+  it('等宽代码按字宽恢复四空格缩进，不由行高推算', () => {
+    const result = layoutOcrLines([
+      { text: 'const value = client.get(42);', left: 12, top: 4, width: 348, height: 18 },
+      { text: 'return value + 1;', left: 60, top: 32, width: 204, height: 18 },
+    ]);
+    expect(result.text).toBe('const value = client.get(42);\n    return value + 1;');
+  });
+
+  it('合并中文与英文软折行，保留段落边界及缩写', () => {
+    expect(layoutOcrText('识别文字\n时保留原文。\n\nCheck the UI\n, then retry.').text)
+      .toBe('识别文字时保留原文。\n\nCheck the UI, then retry.');
+    expect(layoutOcrText("We're testing v1.2.3 (API), e.g. web.dev.").text)
+      .toBe("We're testing v1.2.3 (API), e.g. web.dev.");
+  });
+
   it('保留聊天截图中的编号标题、圆点列表缩进、还原 + / « 误认符号并保留代码行', () => {
     const layout = layoutOcrLines([
       { text: '1. Fix first (P0)', left: 10, top: 10, width: 160, height: 22 },

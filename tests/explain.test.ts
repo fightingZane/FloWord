@@ -4,11 +4,11 @@ import { answerSummary, cleanAnswer, explainBody, explainInput } from '../src/se
 
 const state = vi.hoisted(() => ({
   config: { mode: 'cloud', endpoint: 'https://api.deepseek.com/chat/completions', model: 'fixture', apiKey: 'fixture-only', prefetch: false } as ProviderConfig,
-  online: true, allow: true, cache: new Map<string, string>(),
+  online: true, allow: true, cache: new Map<string, string>(), language: undefined as unknown,
 }));
 vi.mock('wxt/browser', () => ({ browser: {
   runtime: { id: 'flowword-desktop', getURL: () => 'https://app.flowword/' },
-  storage: { local: { get: async () => ({ 'flowword.onlineTranslation.v1': state.online }) } },
+  storage: { local: { get: async () => ({ 'flowword.onlineTranslation.v1': state.online, 'flowword.language.v1': state.language }) } },
   permissions: { contains: async () => state.allow },
 } }));
 vi.mock('../src/services/learning-background', () => ({ effectiveProvider: async () => state.config }));
@@ -23,7 +23,7 @@ const sender = { id: 'flowword-desktop', url: 'https://app.flowword/' };
 const request = { type: 'FLOWWORD_EXPLAIN', requestId: 'one', term: 'Transformer', context: 'The term appears here.', question: '它是什么？', length: 'brief', stream: true };
 const answer = '一句话：一种注意力模型。';
 const json = (text: string) => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }));
-beforeEach(() => { cancelExplains(); state.cache.clear(); state.online = true; state.allow = true; state.config = { mode: 'cloud', endpoint: 'https://api.deepseek.com/chat/completions', model: 'fixture', apiKey: 'fixture-only', prefetch: false }; vi.unstubAllGlobals(); });
+beforeEach(() => { cancelExplains(); state.cache.clear(); state.online = true; state.allow = true; state.language = undefined; state.config = { mode: 'cloud', endpoint: 'https://api.deepseek.com/chat/completions', model: 'fixture', apiKey: 'fixture-only', prefetch: false }; vi.unstubAllGlobals(); });
 
 it('校验前端请求的范围、类型和最近两轮历史', () => {
   expect(explainInput({ ...request, term: ' A \t I ' })).toMatchObject({ term: 'A I', length: 'brief' });
@@ -32,6 +32,37 @@ it('校验前端请求的范围、类型和最近两轮历史', () => {
   for (const patch of [{ term: '术语' }, { term: 'a'.repeat(81) }, { context: 'a'.repeat(601) }, { question: '中'.repeat(301) },
     { history: [{ question: '问题', answer: 'a'.repeat(1201) }] }, { history: [{}, {}, {}] }, { length: ['brief'] }, { fresh: 1 }, { stream: 'yes' }]) {
     expect(() => explainInput({ ...request, ...patch })).toThrow(expect.objectContaining({ code: 'invalid' }));
+  }
+});
+
+it('弹窗整段问答保留 80 字以后的原文并与术语缓存隔离', () => {
+  const original = 'Join us for Rubber Duck Thursdays! A lighthearted and informal stream where we work on some projects and do some live coding.';
+  expect(() => explainInput({ ...request, term: original })).toThrow();
+  const input = explainInput({ ...request, term: original, passage: true, context: '' });
+  expect(input.term).toBe(original);
+  const lines = 'Start with this list:\n  - first\n    - second';
+  expect(explainInput({ ...request, term: lines, passage: true, context: '' }).term).toBe(lines);
+  const prompt = JSON.stringify(explainBody(state.config, input, 'zh-TW'));
+  expect(prompt).toContain('Traditional Chinese');
+  expect(prompt).toContain('live coding.');
+  expect(prompt).toContain('passage');
+  const cli = explainBody({ ...state.config, mode: 'codex-cli' }, input);
+  expect(cli).toMatchObject({ passage: true, sentence: original, task: 'explain' });
+  expect(explainCacheKey(state.config, input)).not.toEqual(explainCacheKey(state.config, { ...input, passage: false }));
+  for (const term of ['x'.repeat(6001), '']) expect(() => explainInput({ ...request, term, passage: true })).toThrow();
+  expect(() => explainInput({ ...request, passage: 'yes' })).toThrow();
+});
+
+it('七门语言的原文问答按原文语言和译文偏好生成指令', () => {
+  for (const [code, source, term] of [
+    ['en', 'English', 'I am here.'], ['fr', 'French', 'Comment allez-vous ?'], ['de', 'German', 'Guten Morgen.'],
+    ['es', 'Spanish', 'Buenos días.'], ['ru', 'Russian', 'Доброе утро.'], ['ja', 'Japanese', '毎日勉強します。'], ['ko', 'Korean', '좋은 아침입니다.'],
+  ]) {
+    const input = explainInput({ ...request, language: code, term, context: '', passage: true });
+    const payload = JSON.stringify(explainBody(state.config, input, 'zh-CN'));
+    expect(payload).toContain(source);
+    expect(payload).toContain(term);
+    expect(payload).toContain('Simplified Chinese');
   }
 });
 
@@ -115,4 +146,42 @@ it('拒绝网页、关闭联网、机译、缺少密钥、无域名授权与超�
   expect(await handleExplainMessage({ ...request, requestId: 'busy-overflow', fresh: true }, sender, vi.fn())).toMatchObject({ ok: false, code: 'busy' });
   cancelExplains();
   await Promise.all(pending);
+});
+
+it('讲解跟随学习语言：校验语言代码、本地化提示词、按语言和译文分缓存并限制范围', async () => {
+  expect(explainInput(request).language).toBe('en');
+  const french = explainInput({ ...request, term: 'café au lait', context: "Un café au lait, s'il vous plaît.", language: 'fr' });
+  const japanese = explainInput({ ...request, term: '勉強', context: '毎日日本語を勉強します。', language: 'ja' });
+  expect(french.language).toBe('fr');
+  expect(japanese.language).toBe('ja');
+  for (const patch of [{ language: 'xx' }, { language: 123 }, { term: 'café', language: 'ja' }, { term: '勉強', language: 'en' }]) {
+    expect(() => explainInput({ ...request, ...patch })).toThrow(expect.objectContaining({ code: 'invalid' }));
+  }
+
+  const frBody = explainBody(state.config, french, 'zh-TW') as { messages: Array<{ content: string }> };
+  expect(frBody.messages[0]!.content).toContain('French terms');
+  expect(frBody.messages[0]!.content).toContain('Traditional Chinese');
+  const enBody = explainBody(state.config, explainInput(request), 'zh-CN') as { messages: Array<{ content: string }> };
+  expect(enBody.messages[0]!.content).toContain('English terms');
+  expect(enBody.messages[0]!.content).toContain('Simplified Chinese');
+  expect(explainBody({ ...state.config, mode: 'codex-cli' }, japanese, 'zh-TW')).toMatchObject({
+    task: 'explain', sentence: '勉強', language: 'ja', targetLanguage: 'zh-TW',
+  });
+
+  expect(explainCacheKey(state.config, french, 'zh-CN')).not.toBe(explainCacheKey(state.config, { ...french, language: 'en' }, 'zh-CN'));
+  expect(explainCacheKey(state.config, french, 'zh-CN')).not.toBe(explainCacheKey(state.config, french, 'zh-TW'));
+
+  // 默认只开启英语时，法语和日语请求被拒绝
+  expect(await handleExplainMessage({ ...request, term: 'café au lait', language: 'fr' }, sender, vi.fn())).toMatchObject({ ok: false, code: 'invalid' });
+  expect(await handleExplainMessage({ ...request, term: '勉強', language: 'ja' }, sender, vi.fn())).toMatchObject({ ok: false, code: 'invalid' });
+
+  // 开启法语和日语后放行，并按目标语言与学习语言构造请求
+  state.language = { enabled: ['en', 'fr', 'ja'], primary: 'ja', detect: 'auto', target: 'zh-TW' };
+  const fetcher = vi.fn().mockImplementation(async () => json('一句話：日語學習詞彙。'));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await handleExplainMessage({ ...request, term: '勉強', context: '毎日日本語を勉強します。', language: 'ja' }, sender, vi.fn()))
+    .toMatchObject({ ok: true, answer: '一句話：日語學習詞彙。', cached: false });
+  const sent = JSON.parse(String(fetcher.mock.calls[0]![1].body));
+  expect(sent.messages[0].content).toContain('Japanese terms');
+  expect(sent.messages[0].content).toContain('Traditional Chinese');
 });

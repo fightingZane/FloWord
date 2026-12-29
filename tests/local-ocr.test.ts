@@ -45,6 +45,22 @@ it('reuses a desktop worker for successive images and releases it on idle', asyn
   expect(engine.terminate).toHaveBeenCalledTimes(1);
 });
 
+it('按语言复用 Windows 本机识别器，换语种时释放旧模型，日语不受英文规则过滤', async () => {
+  vi.useFakeTimers();
+  const english = worker();
+  const japanese = worker();
+  japanese.recognize.mockResolvedValue({ data: { ...recognized.data, text: '毎日勉強します。' } });
+  create.mockResolvedValueOnce(english as unknown as Worker).mockResolvedValueOnce(japanese as unknown as Worker);
+  const { recognizeLocalImage } = await import('../src/services/local-ocr');
+  await recognizeLocalImage(canvas, undefined, true, 'en');
+  expect((await recognizeLocalImage(canvas, undefined, true, 'ja')).text).toBe('毎日勉強します。');
+  await recognizeLocalImage(canvas, undefined, true, 'ja');
+  expect(english.terminate).toHaveBeenCalledTimes(1);
+  expect(japanese.setParameters).toHaveBeenCalledTimes(1);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenLastCalledWith('jpn', 1, expect.objectContaining({ langPath: 'https://fixture.test/native/ocr' }));
+});
+
 it('uses a separate worker for concurrent jobs and discards a failed desktop worker', async () => {
   vi.useFakeTimers();
   const failing = worker();

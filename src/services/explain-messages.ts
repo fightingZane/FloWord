@@ -2,6 +2,8 @@ import { browser } from 'wxt/browser';
 import { effectiveProvider } from './learning-background';
 import { RequestScheduler } from './request-scheduler';
 import { cachedTranslation, cacheTranslation, CODEX_BRIDGE_ENDPOINT } from '../storage/provider';
+import { readLanguageSettings } from '../storage/settings';
+import type { TargetLanguage } from '../core/languages';
 import { readCloudText } from './cloud-stream';
 import { measureModelRequest } from './request-metrics';
 import { answerSummary, cleanAnswer, explainBody, explainInput, type ExplainInput } from './explain';
@@ -11,11 +13,11 @@ const scheduler = new RequestScheduler(2, 8);
 const active = new Map<string, AbortController>();
 interface Sender { id?: string; tab?: { id?: number }; frameId?: number; documentId?: string; url?: string }
 function owner(sender: Sender): string { return [sender.tab?.id ?? 'extension', sender.documentId ?? sender.url, sender.frameId ?? 0].join(':'); }
-// explainCacheKey 隔离服务、协议、上下文和追问，fresh 不参与结果身份
-export function explainCacheKey(config: ProviderConfig, input: ExplainInput): string { return JSON.stringify(['explain-v1', config.mode, config.endpoint, config.model, config.protocol, input.length, input.term, input.context, input.question, input.history]); }
+// explainCacheKey 隔离服务、协议、学习语言、译文语言、上下文和追问，fresh 不参与结果身份
+export function explainCacheKey(config: ProviderConfig, input: ExplainInput, target: TargetLanguage = 'zh-CN'): string { return JSON.stringify([input.passage ? 'explain-passage-v1' : 'explain-v1', config.mode, config.endpoint, config.model, config.protocol, input.language, target, input.length, input.term, input.context, input.question, input.history]); }
 // cancelExplains 取消全部或指定标签页的讲解，供关闭联网和更换服务时调用
 export function cancelExplains(tabId?: number): void { for (const [key, controller] of active) if (tabId === undefined || key.startsWith(`${tabId}:`)) { controller.abort(); active.delete(key); } }
-browser.storage.onChanged?.addListener((changes, area) => { if (area === 'local' && changes['flowword.onlineTranslation.v1']?.newValue !== undefined) cancelExplains(); });
+browser.storage.onChanged?.addListener((changes, area) => { if (area === 'local' && (changes['flowword.onlineTranslation.v1']?.newValue !== undefined || changes['flowword.language.v1'])) cancelExplains(); });
 // handleExplainMessage 将请求绑定发送文档，deliver 仅向可信宿主发送累计 Markdown
 export async function handleExplainMessage(message: Record<string, unknown>, sender: Sender, deliver: (id: string, text: string) => unknown): Promise<object | undefined> {
   if (!['FLOWWORD_EXPLAIN', 'FLOWWORD_EXPLAIN_CANCEL'].includes(String(message.type))) return;
@@ -29,6 +31,8 @@ export async function handleExplainMessage(message: Record<string, unknown>, sen
   const fail = (code: string, error: string): never => { throw Object.assign(new Error(error), { code }); };
   try {
     const input = explainInput(message);
+    const languageSettings = await readLanguageSettings();
+    if (!languageSettings.enabled.includes(input.language)) fail('invalid', '所选语言不在当前学习语言范围内');
     if (active.size >= 6) return { ok: false, code: 'busy', error: '同时讲解的任务较多，请稍后重试' };
     active.set(key, controller);
     const config = await effectiveProvider(); const cli = config.mode === 'codex-cli';
@@ -39,7 +43,7 @@ export async function handleExplainMessage(message: Record<string, unknown>, sen
     let endpoint: URL; try { endpoint = new URL(config.endpoint); } catch { return fail('unconfigured', '请检查模型接口地址'); }
     if (cli ? endpoint.href !== CODEX_BRIDGE_ENDPOINT + '/' || !/^[a-f0-9]{64}$/.test(config.apiKey) : endpoint.protocol !== 'https:' || !!endpoint.username || !!endpoint.password || !!endpoint.search || !!endpoint.hash || !['chat-completions', 'responses'].includes(config.protocol ?? 'chat-completions')) fail('unconfigured', '请检查模型连接配置');
     if (!await browser.permissions.contains({ origins: [endpoint.origin + '/*'] })) fail('unauthorized', '请先授权模型接口');
-    const cacheKey = explainCacheKey(config, input);
+    const cacheKey = explainCacheKey(config, input, languageSettings.target);
     let cached: string | undefined; if (!input.fresh) { try { cached = await cachedTranslation(cacheKey); } catch { /* 缓存不可用仍可讲解 */ } }
     controller.signal.throwIfAborted();
     const success = (answer: string, cached: boolean) => ({ ok: true, answer, summary: answerSummary(answer), cached, streamed: cached ? false : streamed, provider: config.mode, model: config.model });
@@ -49,7 +53,7 @@ export async function handleExplainMessage(message: Record<string, unknown>, sen
       if (JSON.stringify(current) !== JSON.stringify(config)) fail(current.mode === 'off' ? 'offline' : 'failed', '模型服务已变更，请重新提问');
       if (!await browser.permissions.contains({ origins: [endpoint.origin + '/*'] })) fail('unauthorized', '模型接口授权已撤销');
       return measureModelRequest(cli ? 'codex-cli' : config.protocol === 'responses' ? 'cloud-responses' : 'cloud-chat', 'explain', async fetcher => {
-        const response = await fetcher(cli ? CODEX_BRIDGE_ENDPOINT + '/translate' : endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(explainBody(config, input)), credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(95000)]) });
+        const response = await fetcher(cli ? CODEX_BRIDGE_ENDPOINT + '/translate' : endpoint.href, { method: 'POST', headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(explainBody(config, input, languageSettings.target)), credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(95000)]) });
         if (!response.ok) fail('failed', `讲解服务请求失败（HTTP ${response.status}），请检查配置或额度`);
         if (cli) return cleanAnswer((await response.json())?.answer);
         const content = await readCloudText(response, config.protocol ?? 'chat-completions', chunk => {

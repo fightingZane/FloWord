@@ -190,7 +190,7 @@ export function videoIdentity(context: ArchiveContext): string { return sourceId
 // captureIdentity 为context生成稳定捕获键，sourceId为已验证来源身份
 // 视频保持旧ID，网页采用真实句子及选文定位，不创建虚构秒数
 function captureIdentity(context: ArchiveContext, sourceId = sourceIdentity(context)): string {
-  if (sourceKind(context) === 'desktop') return JSON.stringify([sourceId, context.source?.desktop?.method, context.title ?? '', context.time ?? null, context.sentence]);
+  if (sourceKind(context) === 'desktop') return JSON.stringify([sourceId, context.source?.desktop?.method, context.title ?? '', context.time ?? null, context.sentence, ...(context.wordStart === undefined ? [] : [context.wordStart])]);
   const quote = context.source?.quote;
   return sourceKind(context) === 'web' ? JSON.stringify([sourceId, 'web', context.sentence, quote?.exact ?? '', quote?.prefix ?? '', quote?.suffix ?? ''])
     : JSON.stringify([sourceId, context.time, context.sentence]);
@@ -214,7 +214,7 @@ export function sourceLink(context: ArchiveContext): string { return videoSource
 
 // writeArchive 将entry真实语境写进tx已有事务，preserve为true时现有字幕编辑优先
 // 已有occurrence保留当次词义，不能用词条当前通用义覆盖其他视频的历史语义
-async function writeArchive(tx: IDBTransaction, entry: WordbookEntry, preserve = false): Promise<void> {
+async function writeArchive(tx: IDBTransaction, entry: WordbookEntry, preserve = false, exampleMeaning?: string, wordMeaning?: string): Promise<void> {
   for (const context of entry.contexts) {
     const kind = sourceKind(context); const url = safeSourceUrl(context.url, kind === 'web');
     const process = kind === 'desktop' ? context.source?.desktop?.process : undefined;
@@ -228,7 +228,9 @@ async function writeArchive(tx: IDBTransaction, entry: WordbookEntry, preserve =
     if (oldVideo && (oldVideo.kind ?? 'video') !== kind) throw new Error('来源标识与已有来源类型冲突，尚未覆盖原资料');
     if (!preserve || !oldVideo) videos.put({ id: videoId, kind, url, process, title: kind === 'desktop' ? '桌面 · ' + process : context.title || oldVideo?.title || new URL(url!).hostname, updatedAt: Math.max(entry.updatedAt, oldVideo?.updatedAt ?? 0), thumbnail: safeSourceUrl(context.thumbnail) || oldVideo?.thumbnail });
     if (!preserve || !oldCapture) captures.put({ ...context, id: captureId, sourceId: videoId, ...(kind === 'video' ? { videoId, end: context.end ?? oldCapture?.end } : {}), url, title: context.title || oldCapture?.title, translation: context.translation || oldCapture?.translation });
-    if (!oldOccurrence) occurrences.put({ id: JSON.stringify([entry.id, captureId]), entryId: entry.id, captureId, text: entry.text, translation: entry.translation, createdAt: entry.createdAt });
+    if (!oldOccurrence) occurrences.put({ id: JSON.stringify([entry.id, captureId]), entryId: entry.id, captureId, text: entry.text, translation: exampleMeaning ?? wordMeaning ?? entry.translation, createdAt: entry.createdAt });
+    else if (exampleMeaning) occurrences.put({ ...oldOccurrence, translation: exampleMeaning, updatedAt: entry.updatedAt });
+    else if (wordMeaning && !oldOccurrence.translation?.trim()) occurrences.put({ ...oldOccurrence, translation: wordMeaning, updatedAt: entry.updatedAt });
   }
 }
 
@@ -241,7 +243,14 @@ function mergeImported(current: WordbookEntry, incoming: WordbookEntry): Wordboo
 
 // saveCanonical 校验value并在单个事务保存词条与全部语境，replaceId表示明确编辑旧条目
 // 改名冲突或任一表写入失败时全部回滚，不会出现词条成功但语境失败
-export async function saveCanonical(value: unknown, replaceId?: string, restoring = false): Promise<WordbookEntry> {
+export interface SaveOptions {
+  fillMissingMeaning?: boolean;
+  preserveCaptures?: boolean;
+  exampleMeaning?: string;
+  // 点词面板尚无可靠语境义时传空串，词典常用义仅用作通用释义。
+  wordMeaning?: string;
+}
+export async function saveCanonical(value: unknown, replaceId?: string, restoring = false, options: SaveOptions = {}): Promise<WordbookEntry> {
   const validated = validateEntry(value, restoring, restoring); const db = await canonicalDatabase();
   return transact(db, STORES, 'readwrite', async (tx) => {
     const entries = tx.objectStore('entries'); const previous = await requestValue(entries.get(replaceId || validated.id)) as WordbookEntry | undefined;
@@ -252,6 +261,8 @@ export async function saveCanonical(value: unknown, replaceId?: string, restorin
     if (replaceId && replaceId !== next.id && await requestValue(entries.get(next.id))) throw new Error('改名后的词条已存在，尚未修改任何资料');
     const saved = replaceId ? { ...next, createdAt: previous!.createdAt, status: next.status ?? previous!.status, review: next.review ?? previous!.review }
       : restoring && previous ? mergeImported(previous, next) : mergeEntries(previous, next);
+    // Windows 自动补充的释义只填空。保留用户的通用释义，新语境仍交给 writeArchive 保存当次词义。
+    if (!replaceId && !restoring && options.fillMissingMeaning && previous?.translation?.trim()) saved.translation = previous.translation;
     if (!restoring) saved.updatedAt = Math.max(next.updatedAt, (previous?.updatedAt ?? 0) + 1);
     if (replaceId && replaceId !== next.id) {
       const occurrences = tx.objectStore('occurrences');
@@ -261,7 +272,21 @@ export async function saveCanonical(value: unknown, replaceId?: string, restorin
       entries.delete(replaceId);
     }
     entries.put(saved);
-    await writeArchive(tx, { ...next, id: saved.id, createdAt: saved.createdAt, updatedAt: saved.updatedAt }, restoring);
+    // 编辑词条基本信息不回写过期的共享句子。补充例句只更新本次明确提交的最后一句。
+    const manual = options.exampleMeaning !== undefined;
+    if (manual) {
+      const context = next.contexts.at(-1);
+      if (restoring || typeof options.exampleMeaning !== 'string' || options.exampleMeaning.length > 6000 ||
+          context?.source?.desktop?.process !== 'floword' || context.source.desktop.method !== 'selection' || context.title !== '我的例句') {
+        throw new Error('例句或本句释义无效');
+      }
+    }
+    const contexts = manual ? next.contexts.slice(-1) : next.contexts;
+    if (options.wordMeaning !== undefined && (restoring || manual || replaceId || next.kind !== 'word' ||
+      typeof options.wordMeaning !== 'string' || options.wordMeaning.length > 6000 || contexts.length !== 1 ||
+      sourceKind(contexts[0]!) !== 'desktop')) throw new Error('单词所在句无效');
+    await writeArchive(tx, { ...next, contexts, id: saved.id, createdAt: saved.createdAt, updatedAt: saved.updatedAt },
+      restoring || options.preserveCaptures, options.exampleMeaning?.trim(), options.wordMeaning?.trim());
     if (!restoring && !previous) await recordStudyActivity(tx, 'save', saved.kind === 'word');
     return saved;
   });
@@ -291,6 +316,13 @@ export async function migrateLegacyEntries(_entries: WordbookEntry[]): Promise<v
 export async function allCanonicalEntries(): Promise<WordbookEntry[]> {
   const db = await canonicalDatabase();
   return transact(db, ['entries'], 'readonly', async (tx) => (await requestValue(tx.objectStore('entries').getAll()) as WordbookEntry[]).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)));
+}
+
+// 原生查词与复习页按主键直达收藏，不依赖模糊搜索的页码。
+export async function entryById(id: string): Promise<WordbookEntry | undefined> {
+  if (typeof id !== 'string' || !id || id.length > 2100) throw new Error('词条标识无效');
+  const db = await canonicalDatabase();
+  return transact(db, ['entries'], 'readonly', async (tx) => requestValue(tx.objectStore('entries').get(id)));
 }
 
 // savedEntryIds 查询ids中已存在的canonical收藏键，返回顺序与输入去重后相同
@@ -333,6 +365,56 @@ async function videoEntryTimes(tx: IDBTransaction, videoId: string): Promise<Map
   })); return times;
 }
 
+// 只在键包含唯一词条 ID 时分批读取。同一毫秒保存的多条记录也要逐条保留。
+// 旧 WebView 或只有单字段索引的旧库继续走原始游标。
+async function visitEntries(source: IDBObjectStore | IDBIndex, direction: 'next' | 'prev', visit: (entry: WordbookEntry) => void) {
+  type RecordRow = { key: IDBValidKey; value: WordbookEntry };
+  type BatchSource = { getAllRecords?: (options: { query?: IDBKeyRange; count: number; direction: IDBCursorDirection }) => IDBRequest<RecordRow[]> };
+  const batch = source as unknown as BatchSource;
+  const key = source.keyPath;
+  if (batch.getAllRecords && (key === 'id' || Array.isArray(key) && key.includes('id'))) {
+    const count = 256;
+    let query: IDBKeyRange | undefined;
+    for (;;) {
+      const rows = await requestValue(batch.getAllRecords({ query, count, direction }));
+      for (const row of rows) visit(row.value);
+      if (rows.length < count) return;
+      const last = rows[rows.length - 1]!.key;
+      query = direction === 'prev' ? IDBKeyRange.upperBound(last, true) : IDBKeyRange.lowerBound(last, true);
+    }
+  }
+  await new Promise<void>((resolve, reject) => {
+    const request = source.openCursor(undefined, direction);
+    request.onerror = () => reject(new Error('词本读取失败'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { resolve(); return; }
+      visit(cursor.value as WordbookEntry);
+      cursor.continue();
+    };
+  });
+}
+
+// 未筛选的词本直接从当前索引跳到目标页，同时返回完整计数。
+async function readEntryPage(source: IDBIndex, direction: 'next' | 'prev', offset: number, limit: number): Promise<EntryPage> {
+  const total = await requestValue(source.count());
+  const entries: WordbookEntry[] = [];
+  if (offset < total) await new Promise<void>((resolve, reject) => {
+    const request = source.openCursor(undefined, direction);
+    let skip = offset;
+    request.onerror = () => reject(new Error('词本分页读取失败'));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { resolve(); return; }
+      if (skip) { cursor.advance(skip); skip = 0; return; }
+      entries.push(cursor.value as WordbookEntry);
+      if (entries.length === limit) resolve();
+      else cursor.continue();
+    };
+  });
+  return { entries, total, offset, limit };
+}
+
 // queryEntries 按query搜索分类并返回有界页面，offset从零开始，limit默认二十且最多一百
 // 最近收藏按索引游标扫描并仅保留请求页，total为筛选后总数，不截断搜索范围
 export async function queryEntries(query: EntryQuery = {}): Promise<EntryPage> {
@@ -363,24 +445,21 @@ export async function queryEntries(query: EntryQuery = {}): Promise<EntryPage> {
     const entries: WordbookEntry[] = []; const timed: WordbookEntry[] = []; let total = 0;
     const groups = query.groupByLanguage && !query.language ? new Map(LANGUAGES.map(language => [language.code, [] as WordbookEntry[]])) : undefined;
     const source = tx.objectStore('entries').index(query.sort === 'alphabet' ? 'text' : query.sort === 'kind' ? 'kind' : 'updatedAt');
-    await new Promise<void>((resolve, reject) => {
-      const request = source.openCursor(undefined, !query.sort || query.sort === 'recent' || query.sort === 'time' ? 'prev' : 'next');
-      request.onerror = () => reject(new Error('词本分页读取失败'));
-      request.onsuccess = () => {
-        const cursor = request.result; if (!cursor) { resolve(); return; } const entry = cursor.value as WordbookEntry;
-        const matches = (!query.language || (entry.language ?? 'en') === query.language) && (!times || times.has(entry.id)) && (!allowedSources || allowedSources.has(entry.id)) && (!query.kind || entry.kind === query.kind) && (!query.part || entry.partOfSpeech === query.part) &&
-          (!query.exam || entry.examTags.includes(query.exam)) && (!query.tag || entry.tags.includes(query.tag)) && (!query.status || (entry.status ?? 'new') === query.status) &&
-          (!terms.length || terms.every((term) => [entry.text, entry.lemma, entry.translation, entry.partOfSpeech, ...entry.examTags, ...entry.tags, ...(titles.get(entry.id) ?? [])].filter(Boolean).join(' ').normalize('NFKC').toLocaleLowerCase().includes(term)));
-        if (matches) {
-          if (groups) {
-            const group = groups.get(isLanguage(entry.language) ? entry.language : 'en')!;
-            if (times && query.sort === 'time' || group.length < offset + limit) group.push(entry);
-          } else if (times && query.sort === 'time') timed.push(entry);
-          else if (total >= offset && entries.length < limit) entries.push(entry);
-          total++;
-        }
-        cursor.continue();
-      };
+    const direction = !query.sort || query.sort === 'recent' || query.sort === 'time' ? 'prev' : 'next';
+    if (!groups && !times && !allowedSources && !terms.length && !query.language && !query.kind &&
+      !query.part && !query.exam && !query.tag && !query.status) return readEntryPage(source, direction, offset, limit);
+    await visitEntries(source, direction, entry => {
+      const matches = (!query.language || (entry.language ?? 'en') === query.language) && (!times || times.has(entry.id)) && (!allowedSources || allowedSources.has(entry.id)) && (!query.kind || entry.kind === query.kind) && (!query.part || entry.partOfSpeech === query.part) &&
+        (!query.exam || entry.examTags.includes(query.exam)) && (!query.tag || entry.tags.includes(query.tag)) && (!query.status || (entry.status ?? 'new') === query.status) &&
+        (!terms.length || terms.every((term) => [entry.text, entry.lemma, entry.translation, entry.partOfSpeech, ...entry.examTags, ...entry.tags, ...(titles.get(entry.id) ?? [])].filter(Boolean).join(' ').normalize('NFKC').toLocaleLowerCase().includes(term)));
+      if (matches) {
+        if (groups) {
+          const group = groups.get(isLanguage(entry.language) ? entry.language : 'en')!;
+          if (times && query.sort === 'time' || group.length < offset + limit) group.push(entry);
+        } else if (times && query.sort === 'time') timed.push(entry);
+        else if (total >= offset && entries.length < limit) entries.push(entry);
+        total++;
+      }
     });
     const byTime = (a: WordbookEntry, b: WordbookEntry) => times!.get(a.id)! - times!.get(b.id)! || a.id.localeCompare(b.id);
     if (groups) {
@@ -405,12 +484,10 @@ export async function bookSummary(): Promise<{ sources: (ArchiveSource & { count
   return transact(db, ['entries', 'videos', 'captures', 'occurrences'], 'readonly', async (tx) => {
     const parts = new Set<string>(); const tags = new Set<string>(); const exams = new Set<string>(); const counts = { word: 0, phrase: 0, sentence: 0 }; let total = 0;
     const languages = new Map(LANGUAGES.map(language => [language.code, 0]));
-    await new Promise<void>((resolve, reject) => {
-      const request = tx.objectStore('entries').openCursor(); request.onerror = () => reject(new Error('分类读取失败'));
-      request.onsuccess = () => { const cursor = request.result; if (!cursor) { resolve(); return; } const entry = cursor.value as WordbookEntry;
-        parts.add(entry.partOfSpeech); entry.tags.forEach((tag) => tags.add(tag)); entry.examTags.forEach((tag) => exams.add(tag)); counts[entry.kind]++;
-        const code = isLanguage(entry.language) ? entry.language : 'en'; languages.set(code, languages.get(code)! + 1);
-        total++; cursor.continue(); };
+    await visitEntries(tx.objectStore('entries'), 'next', entry => {
+      parts.add(entry.partOfSpeech); entry.tags.forEach(tag => tags.add(tag)); entry.examTags.forEach(tag => exams.add(tag)); counts[entry.kind]++;
+      const code = isLanguage(entry.language) ? entry.language : 'en'; languages.set(code, languages.get(code)! + 1);
+      total++;
     });
     const videos = await requestValue(tx.objectStore('videos').getAll()) as ArchiveVideo[];
     const summaries = await Promise.all(videos.map(async (video) => ({ ...video, count: (await videoEntryTimes(tx, video.id)).size })));
@@ -646,6 +723,24 @@ export async function reviewDueCount(limit = 100): Promise<{ count: number; capp
 // reviewDue 返回query范围内到期学习卡，limit默认二十且最多一百，不向界面发送整库原句
 // 未复习词条视为到期，mastered默认不进入待复习，本地间隔规则不代表记忆概率
 export async function reviewDue(query: ReviewQuery = {}): Promise<ReviewCard[]> {
+  return (await loadReviewCards(query)).cards;
+}
+
+interface StudySelection { recent: boolean; entryId?: string; entryIds?: string[] }
+
+// Windows 复习和自由练习使用同一批原句及出题素材，避免按语言重复遍历词本。只读，不改复习计划。
+export function reviewWithExamples(selection: StudySelection) {
+  const ids = selection.entryIds;
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length < 1 || ids.length > 40 ||
+      ids.some(id => typeof id !== 'string' || !id.trim()) || new Set(ids).size !== ids.length))
+    throw new Error('请从当前页选择 1 到 40 条不同的收藏。');
+  return loadReviewCards({ limit: ids?.length ?? (selection.entryId ? 1 : 10), quiz: true, quizTypes: ['meaning', 'cloze'] }, selection);
+}
+
+const byRecent = (a: WordbookEntry, b: WordbookEntry) => b.updatedAt - a.updatedAt || indexedDB.cmp(b.id, a.id);
+
+async function loadReviewCards(query: ReviewQuery, study?: StudySelection) {
+  const sentences = new Map<string, WordbookEntry[]>();
   const limit = query.limit ?? 20; if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (query.sourceKind !== undefined && !['video', 'web', 'desktop'].includes(query.sourceKind))) throw new Error('复习范围或数量无效');
   if (query.quizTypes !== undefined && (!Array.isArray(query.quizTypes) || query.quizTypes.length > QUIZ_TYPES.length || query.quizTypes.some(type => !QUIZ_TYPES.includes(type)))) throw new Error('复习题型无效');
   const retry = query.retry;
@@ -661,20 +756,40 @@ export async function reviewDue(query: ReviewQuery = {}): Promise<ReviewCard[]> 
     }
     const entries = await requestValue(tx.objectStore('entries').getAll()) as WordbookEntry[];
     const now = Date.now();
-    const due = entries.filter(entry => entry.status !== 'mastered' && (!times || times.has(entry.id)) &&
-      (retry ? entry.id === retry.entryId : !entry.review || entry.review.dueAt <= now))
-      .sort((a, b) => (a.review?.dueAt ?? 0) - (b.review?.dueAt ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id)).slice(0, limit);
-    const cards: ReviewCard[] = await Promise.all(due.map(async (entry) => ({ entry, contexts: (await resolvedRows(tx, entry.id, selectedSource)).filter((row) => !query.sourceKind || sourceKind(row.capture) === query.sourceKind) })));
+    let selected: WordbookEntry[];
+    if (study?.entryIds) {
+      // 精确匹配当前页，不能在已删除或重命名后悄悄换成其他到期词。
+      const byId = new Map(entries.map(entry => [entry.id, entry]));
+      selected = study.entryIds.map(id => {
+        const entry = byId.get(id);
+        if (!entry) throw new Error('所选词条已变化，请回到单词本重新选择。');
+        return entry;
+      });
+    } else if (study?.entryId || study?.recent) {
+      // 自由练习包含已掌握和未到期词条，顺序与词本的 updatedAt 索引逆序一致。
+      selected = study.entryId ? entries.filter(entry => entry.id === study.entryId) :
+        entries.slice().sort(byRecent).slice(0, limit);
+    } else {
+      selected = entries.filter(entry => entry.status !== 'mastered' && (!times || times.has(entry.id)) &&
+        (retry ? entry.id === retry.entryId : !entry.review || entry.review.dueAt <= now))
+        .sort((a, b) => (a.review?.dueAt ?? 0) - (b.review?.dueAt ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id)).slice(0, limit);
+    }
+    if (study) {
+      for (const entry of selected) if (entry.kind !== 'sentence') sentences.set(entry.language || 'en', []);
+      for (const entry of entries) if (entry.kind === 'sentence') sentences.get(entry.language || 'en')?.push(entry);
+      for (const [language, rows] of sentences) sentences.set(language, rows.sort(byRecent).slice(0, 100));
+    }
+    const cards: ReviewCard[] = await Promise.all(selected.map(async (entry) => ({ entry, contexts: (await resolvedRows(tx, entry.id, selectedSource)).filter((row) => !query.sourceKind || sourceKind(row.capture) === query.sourceKind) })));
     const candidates = query.quiz === true ? entries.filter(entry => entry.kind !== 'sentence').map(entry => ({
       id: entry.id, text: entry.lemma ?? entry.text, translation: coreMeaning(entry.translation), partOfSpeech: entry.partOfSpeech, language: entry.language ?? 'en',
     })) : [];
     return { cards, candidates };
   });
-  if (query.quiz !== true) return cards;
-  return Promise.all(cards.map(async card => {
+  if (query.quiz !== true) return { cards, sentences };
+  const quizzes = await Promise.all(cards.map(async card => {
     const { entry } = card;
     const language = entry.language ?? 'en';
-    const settings = { types: query.quizTypes, retry: !!retry, previousContextId: retry?.previousContextId };
+    const settings = { types: query.quizTypes, retry: !!retry || !!study?.entryId, previousContextId: retry?.previousContextId };
     const contexts: QuizContext[] = card.contexts.length ? card.contexts : selectedSource || query.sourceKind ? [] : entry.contexts.map(capture => ({ id: contextIdentity(capture), capture }));
     const book = candidates.filter(item => item.language === language && item.text.length <= 150);
     const term = entry.lemma ?? entry.text;
@@ -684,6 +799,7 @@ export async function reviewDue(query: ReviewQuery = {}): Promise<ReviewCard[]> 
     if (needsDictionary) quiz = makeReviewQuiz(entry, contexts, book, await similarWords(term, 40), settings);
     return { ...card, quiz };
   }));
+  return { cards: quizzes, sentences };
 }
 
 // gradeReview 在同一事务读取旧计划并保存新评分，掌握状态仍由用户手动设置

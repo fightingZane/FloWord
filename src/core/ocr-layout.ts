@@ -63,6 +63,7 @@ function median(values: number[]): number {
 export function isCodeLine(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
+  if (/^(?:https?:\/\/\S+|\\\\[^\\]+\\.+|\/[\w.-]+\/\S+)$/i.test(trimmed)) return true;
   // 纯文件名或路径列表（可逗号/空格分隔），例如 "MainWindow.cpp:588" 或 "commands.json:38"
   const tokens = trimmed.split(/\s+/);
   if (tokens.length <= 3 && tokens.every((token) => FILE_REF_TOKEN_RE.test(token.replace(/^[,`"'(\[]+|[,`"'.)\]]+$/g, '')))) {
@@ -106,9 +107,23 @@ function matchMarker(text: string): MarkerMatch | null {
   return null;
 }
 
+// 仅整理正文，代码、网址和路径沿用原始字符。软连字符留到合行时判断。
+function cleanProse(text: string): string {
+  return text.replace(/[\u200B\u2060\uFEFF]/g, '')
+    .replace(/[\uFB00-\uFB06]/g, glyph => glyph.normalize('NFKC'))
+    .replace(/\u00AD(?!$)/g, '')
+    .replace(/[\t \u00A0\u2000-\u200A\u202F]+/g, ' ')
+    .replace(/ +([,.;:!?%)\]，。；：！？、）】])/g, '$1')
+    .replace(/([（【(\[]) +/g, '$1')
+    .trim();
+}
+
 function joinSoftLine(previous: string, next: string): string {
   if (!previous) return next;
+  if (previous.endsWith('\u00AD')) return previous.slice(0, -1) + next;
   if (/[A-Za-z]-$/.test(previous) && /^[a-z]/.test(next)) return previous.slice(0, -1) + next;
+  if (/^[,.;:!?%)\]，。；：！？、）】]/.test(next) || /[（【(\[]$/.test(previous)) return previous + next;
+  if (/[\u3040-\u30ff\u3400-\u9fff]$/.test(previous) && /^[\u3040-\u30ff\u3400-\u9fff]/.test(next)) return previous + next;
   return `${previous} ${next}`;
 }
 
@@ -119,7 +134,7 @@ function endsWithSentencePunctuation(text: string): boolean {
 function isShortHeadingCandidate(text: string, widerLineLength: number): boolean {
   const trimmed = text.trim();
   const words = trimmed.split(/\s+/);
-  if (!trimmed || words.length > 10 || trimmed.length > 88) return false;
+  if (!trimmed || words.length > 10 || trimmed.length > 88 || /[a-zA-Z][-\u00AD]$/.test(trimmed)) return false;
   if (/^[A-Z][^.!?,;:]*$/.test(trimmed) && words.length <= 6 && (widerLineLength === 0 || trimmed.length < widerLineLength * 0.65)) return true;
   if (/:$/.test(trimmed) && words.length <= 6 && trimmed.length <= 48) return true;
   return false;
@@ -131,9 +146,9 @@ export function layoutOcrLines(input: OcrLineInput[]): OcrLayoutResult {
   const normalized: NormalizedLine[] = [];
   let sawBlank = false;
   for (const item of input) {
-    const raw = String(item.text ?? '').replace(/\r/g, '');
+    const raw = String(item.text ?? '').replace(/\r/g, '').replace(/^\uFEFF/, '');
     const indentSpaces = raw.replace(/\t/g, '  ').match(/^ */)?.[0].length ?? 0;
-    const text = raw.replace(/[ \t]+/g, ' ').trim();
+    const text = isCodeLine(raw) ? raw.trim() : cleanProse(raw);
     if (!text) { sawBlank = true; continue; }
     normalized.push({
       raw,
@@ -267,10 +282,15 @@ export function layoutOcrLines(input: OcrLineInput[]): OcrLayoutResult {
 
     // 1. 代码 / 文件路径行：原样保留，不合并、不翻译
     if (!marker && isCodeLine(line.text)) {
+      // 等宽代码每级缩进为两列。纯文本已经包含精确的空格和制表符。
+      const charWidth = (line.width ?? 0) / line.text.length;
+      const codeLevel = hasGeo && line.left !== undefined && charWidth > 0
+        ? Math.min(16, Math.round((line.left - baseLeft) / (2 * charWidth)))
+        : levelOf(line, false, inNumberedSection);
       drafts.push({
         kind: 'code',
-        text: line.text,
-        level: levelOf(line, false, inNumberedSection),
+        text: hasGeo ? line.raw.trim() : line.raw.trimEnd(),
+        level: hasGeo ? codeLevel : 0,
         translatable: false,
         startLeft: line.left,
         lastLeft: line.left,
@@ -404,7 +424,7 @@ export function layoutOcrLines(input: OcrLineInput[]): OcrLayoutResult {
   const blocks: OcrBlock[] = drafts.map((draft, index) => ({
     id: `b${index + 1}`,
     kind: draft.kind,
-    text: draft.text,
+    text: draft.kind === 'code' ? draft.text : draft.text.replace(/\u00AD/g, ''),
     ...(draft.marker ? { marker: draft.marker } : {}),
     level: draft.level,
     translatable: draft.translatable,

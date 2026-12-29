@@ -49,6 +49,201 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); (await archive.canonicalDatabase().catch(() => undefined))?.close(); vi.unstubAllGlobals(); });
 
 describe('canonical事务与旧库迁移', () => {
+  it('点词未能判断语境时首义只作参考，之后补齐语境也不覆盖个人释义', async () => {
+    const clicked = { kind: 'word' as const, text: 'bank', translation: '银行', contexts: [
+      { sentence: 'She rested on the bank.', title: '本地测试', source: {kind: 'desktop' as const,
+        desktop: {method: 'selection' as const, process: 'FloWord'} } }] };
+    const first = await book.saveEntry(clicked, undefined, { wordMeaning: '', fillMissingMeaning: true });
+    expect((await book.entryOccurrences(first.id))[0]?.translation).toBe('');
+    await book.saveEntry({ ...clicked, translation: '岸边' }, undefined, { wordMeaning: '岸边', fillMissingMeaning: true });
+    await book.saveEntry(clicked, undefined, { wordMeaning: '另一答案', fillMissingMeaning: true });
+    expect((await book.entryOccurrences(first.id))[0]?.translation).toBe('岸边');
+    expect((await archive.entryById(first.id))?.translation).toBe('银行');
+  });
+  it('Windows 同一句 can 的两处点击分别保存并能从备份恢复，不串词义', async () => {
+    const clicked = (wordStart: number, translation: string) => ({
+      kind: 'word' as const, language: 'en' as const, text: 'can', translation,
+      contexts: [{ sentence: 'I can can peaches.', wordStart, translation: '我能把桃子装罐。',
+        title: '练习', source: { kind: 'desktop' as const, desktop: { method: 'selection' as const, process: 'FloWord' } } }],
+    });
+    const first = await book.saveEntry(clicked(2, '能够'));
+    const plan = await book.gradeReview(first.id, 'good');
+    await book.saveEntry(clicked(6, '装罐'), undefined, { fillMissingMeaning: true });
+    const occurrences = await book.entryOccurrences(first.id);
+    expect(occurrences.map(row => [Reflect.get(row.capture, 'wordStart'), row.translation]).sort()).toEqual([[2, '能够'], [6, '装罐']]);
+    const backup = book.validateBackup(await book.exportBackup());
+    expect(backup.entries[0]).toMatchObject({ translation: '能够', review: plan });
+    expect(backup.entries[0]?.contexts).toHaveLength(2);
+    expect(backup.archive.captures).toHaveLength(2);
+    await book.deleteEntry(first.id);
+    await book.importBackup(backup);
+    const rows = await book.entryOccurrences(first.id);
+    const { studyExamples } = await import('../desktop/renderer/native-sentences');
+    const examples = studyExamples(first, rows);
+    expect(examples.map(ex => [ex.ranges[0]?.start, ex.meaning]).sort()).toEqual([[2, '能够'], [6, '装罐']]);
+    expect(examples.every(ex => ex.ranges.length === 1 && ex.masked === 'I ____ ____ peaches.')).toBe(true);
+    for (const bad of [-1, 99, 2.5, 5]) await expect(book.saveEntry(clicked(bad, '错误'))).rejects.toThrow();
+  });
+  it('Windows 从词本练习指定的几条，严格保留显示顺序，缺失时不代入其他词', async () => {
+    vi.stubGlobal('window', { flowwordDesktop: {} });
+    const { handleNativeMessage } = await import('../desktop/renderer/native-engine');
+    const items = [['bank', '银行'], ['river', '河流'], ['book', '书本'], ['light', '灯光']] as const;
+    const ids: string[] = [];
+    for (const [text, translation] of items) {
+      const entry = value(text, 1, text, translation);
+      entry.contexts[0]!.sentence = 'We use ' + text + ' in this example.';
+      ids.push((await book.saveEntry(entry)).id);
+    }
+    const plan = await book.gradeReview(ids[1]!, 'easy');
+    const original = await book.allEntries();
+    const run = (practiceIds: unknown) => handleNativeMessage({ type: 'DESKTOP_REVIEW_CARDS', practiceIds },
+      async () => { throw new Error('practice should be read only'); }) as Promise<{ ok: boolean; cards?: { entry: WordbookEntry; examples: {sentence: string}[] }[] }>;
+    const result = await run([ids[1], ids[3]]);
+    expect(result.ok).toBe(true);
+    expect(result.cards?.map(c => c.entry.id)).toEqual([ids[1], ids[3]]);
+    expect(result.cards?.[0]?.entry.review).toEqual(plan);
+    expect(result.cards?.[0]?.examples[0]?.sentence).toContain('river');
+    for (const invalid of [[], ['word:deleted'], [ids[0], 'word:missing'], [ids[0], 1], 'oops', [ids[1], ids[1]], Array(41).fill(ids[0])]) {
+      expect((await run(invalid)).ok).toBe(false);
+    }
+    expect(await book.allEntries()).toEqual(original);
+  });
+  it('Windows 大词本跨批次筛选、分组与翻页和逐条游标一致，兼容旧运行时', async () => {
+    const entries = Array.from({ length: 785 }, (_, i) => ({
+      kind: i % 4 === 0 ? 'phrase' : 'word', text: 'item ' + i.toString().padStart(4, '0'),
+      language: i % 3 ? 'en' : 'es', tags: i % 5 === 0 ? ['test'] : [],
+      createdAt: 1, updatedAt: i % 5 + 1, translation: '本地学习 ' + i,
+    }));
+    await book.importBackup({ version: 1, entries });
+    const queries = [
+      { sort: 'recent', offset: 250, limit: 50 }, { sort: 'alphabet', offset: 778, limit: 15 },
+      { sort: 'recent', offset: 800 }, { search: 'item 学习', offset: 250, limit: 100 },
+      { groupByLanguage: true, offset: 515, limit: 45 }, { kind: 'phrase', sort: 'kind', offset: 65 },
+      { tag: 'test', sort: 'alphabet', language: 'es' }, { language: 'en', offset: 500 },
+    ] as const;
+    const pages = await Promise.all(queries.map(query => archive.queryEntries(query)));
+    expect(pages[0]?.total).toBe(785);
+    expect(pages[0]?.entries).toHaveLength(50);
+    expect(pages[1]?.entries.map(item => item.text)).toEqual(entries.slice(778).map(item => item.text));
+    expect(pages[2]?.entries).toHaveLength(0);
+    expect(pages[3]?.total).toBe(785);
+    expect(pages[3]?.entries.slice(0, 50)).toEqual(pages[0]?.entries);
+    expect(pages[4]?.entries.map(item => item.language)).toContain('es');
+    expect(pages[5]?.total).toBe(197);
+    const summary = await archive.bookSummary();
+    expect(summary.total).toBe(785);
+    const { IDBIndex } = await import('fake-indexeddb');
+    const legacy = (owner: object) => {
+      const method = Object.getOwnPropertyDescriptor(owner, 'getAllRecords');
+      Object.defineProperty(owner, 'getAllRecords', { value: undefined, configurable: true });
+      return () => {
+        if (method) Object.defineProperty(owner, 'getAllRecords', method);
+        else Reflect.deleteProperty(owner, 'getAllRecords');
+      };
+    };
+    const restoreIndex = legacy(IDBIndex.prototype);
+    const restoreStore = legacy(IDBObjectStore.prototype);
+    try {
+      expect(await Promise.all(queries.map(query => archive.queryEntries(query)))).toEqual(pages);
+      expect(await archive.bookSummary()).toEqual(summary);
+    } finally { restoreIndex(); restoreStore(); }
+  }, 15000);
+  it('Windows 复习一次取出同语种最近一百个例句，和按词本分页的顺序一致', async () => {
+    const values = Array.from({ length: 103 }, (_, i) => ({
+      kind: 'sentence', language: 'en', text: 'This bank is in block ' + i + '.', updatedAt: 10 + Math.floor(i / 3), createdAt: i + 1,
+    }));
+    await book.importBackup({ version: 1, entries: [...values,
+      { kind: 'word', text: 'apple', translation: '苹果' }, { kind: 'word', text: 'hill', translation: '山丘' },
+      { kind: 'word', text: 'light', translation: '光线' },
+      { kind: 'sentence', language: 'de', text: 'Die Bank ist hier.', createdAt: 1, updatedAt: 200 },
+    ] });
+    const entry = await book.saveEntry({ kind: 'word', text: 'bank', translation: '银行', contexts: [] });
+    const expected = await archive.queryEntries({ kind: 'sentence', language: 'en', limit: 100 });
+    const batch = await archive.reviewWithExamples({ entryId: entry.id, recent: false });
+    expect(batch.sentences.get('en')?.map(row => row.id)).toEqual(expected.entries.map(row => row.id));
+    expect(batch.sentences.get('en')).toHaveLength(100);
+    expect(batch.sentences.has('de')).toBe(false);
+    expect(batch.cards).toHaveLength(1);
+    expect(batch.cards[0]?.entry.id).toBe(entry.id);
+  });
+  it('Windows 自由练习在有足够同语种选项时也能用语境选择，并且不动复习计划', async () => {
+    vi.stubGlobal('window', { flowwordDesktop: {} });
+    const { handleNativeMessage } = await import('../desktop/renderer/native-engine');
+    const items = [['read', '阅读'], ['grow', '生长'], ['walk', '行走'], ['charge', '充电']] as const;
+    for (const [text, translation] of items) {
+      const entry = value(text, 1, text, translation);
+      entry.contexts[0]!.sentence = 'We can ' + text + ' today.';
+      await book.saveEntry(entry);
+    }
+    const target = (await book.allEntries()).find(entry => entry.text === 'charge')!;
+    const plan = await book.gradeReview(target.id, 'good');
+    await book.saveEntry({ ...(await archive.entryById(target.id))!, status: 'mastered' }, target.id);
+    const before = await book.allEntries();
+    const read = async (query: object) => await handleNativeMessage({ type: 'DESKTOP_REVIEW_CARDS', ...query }, async () => {}) as {
+      ok: boolean; cards: Array<{ entry: WordbookEntry; quiz?: { options: string[]; correctIndex: number; contextId?: string }; examples: { id: string }[] }>;
+    };
+    const due = await read({});
+    expect(due.cards).toHaveLength(3);
+    expect(due.cards[0]?.quiz?.options).toHaveLength(4);
+    const recent = await read({ recent: true });
+    expect(recent.cards.map(card => card.entry.id)).toEqual((await archive.queryEntries({ limit: 10, sort: 'recent' })).entries.map(entry => entry.id));
+    const single = await read({ practiceId: target.id });
+    for (const result of [recent, single]) {
+      expect(result.ok).toBe(true);
+      const card = result.cards.find(row => row.entry.id === target.id)!;
+      expect(card.examples).toHaveLength(1);
+      expect(card.quiz?.options).toHaveLength(4);
+      expect(card.quiz?.contextId).toBe(card.examples[0]?.id);
+      expect(card.quiz?.options[card.quiz.correctIndex]).toBe('充电');
+      expect(card.entry.review).toEqual(plan);
+      expect(card.entry.status).toBe('mastered');
+    }
+    expect(await book.allEntries()).toEqual(before);
+  });
+  it('Windows 修改词条字段不回写过期的共享例句，词义按词分别保存', async () => {
+    const sample = (text: string, translation: string) => ({ kind: 'word' as const, text, translation, contexts: [] });
+    const context = (translation: string) => ({ sentence: 'The bank closes.', translation, title: '我的例句',
+      source: { kind: 'desktop' as const, desktop: { method: 'selection' as const, process: 'FloWord' } } });
+    const bank = await book.saveEntry(sample('bank', '河岸'));
+    const closes = await book.saveEntry(sample('closes', '关门'));
+    const a = await book.saveEntry({ ...bank, contexts: [context('旧译文')] }, bank.id, { exampleMeaning: '银行' });
+    await book.saveEntry({ ...closes, contexts: [context('银行关门了。')] }, closes.id, { exampleMeaning: '关门' });
+    await book.saveEntry({ ...a, translation: '通用词义' }, bank.id, { preserveCaptures: true });
+    expect((await book.entryOccurrences(closes.id))[0]?.capture.translation).toBe('银行关门了。');
+    expect((await book.entryOccurrences(bank.id))[0]?.translation).toBe('银行');
+    expect((await archive.entryById(bank.id))?.translation).toBe('通用词义');
+  });
+  it('Windows 词典补义在同一事务保留手改释义，并追加新语境与计划', async () => {
+    const first = await book.saveEntry(value('charge', 1, 'a', '我改过的释义'));
+    const plan = await book.gradeReview(first.id, 'good');
+    const saved = await book.saveEntry(value('charge', 5, 'b', '词典释义'), undefined, { fillMissingMeaning: true });
+    expect(saved.translation).toBe('我改过的释义');
+    expect(saved.review).toEqual(plan);
+    expect(saved.contexts).toHaveLength(2);
+    expect((await book.entryOccurrences(first.id)).map(o => o.translation).sort()).toEqual(['我改过的释义', '词典释义'].sort());
+    const manual = await book.saveEntry({ ...saved, translation: '手动再次修改' }, saved.id);
+    expect(manual.translation).toBe('手动再次修改');
+    expect((await book.saveEntry(value('charge', 8, 'c', '新语境义'))).translation).toBe('新语境义');
+  });
+  it('Windows 词典补义允许填空，不能重新引入已删词条的历史内容', async () => {
+    const first = await book.saveEntry(value('charge', 1, 'a', ''));
+    const filled = await book.saveEntry(value('charge', 5, 'b', '充电'), undefined, { fillMissingMeaning: true });
+    expect(filled.translation).toBe('充电');
+    await book.deleteEntry(first.id);
+    expect(await archive.entryById(first.id)).toBeUndefined();
+    expect((await book.saveEntry(value('charge', 6, 'c', '收费'), undefined, { fillMissingMeaning: true })).translation).toBe('收费');
+  });
+  it('Windows 按词条主键精确定位，短词不受分页和重名语言影响', async () => {
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => ++now);
+    const art = await book.saveEntry({ kind: 'word', language: 'en', text: 'art', translation: '艺术' });
+    await book.saveEntry({ kind: 'word', language: 'fr', text: 'art', translation: '艺术（法语）' });
+    for (let i = 0; i < 42; i++) await book.saveEntry({ kind: 'phrase', text: 'art ' + i });
+    expect((await book.queryEntries({ search: 'art', limit: 40 })).entries.some(entry => entry.id === art.id)).toBe(false);
+    expect((await archive.entryById(art.id))?.translation).toBe('艺术');
+    expect((await archive.entryById('word:fr:art'))?.translation).toBe('艺术（法语）');
+    await expect(archive.entryById('')).rejects.toThrow();
+  });
   it('标题关键词跨大小写与词序搜索，并保留八条摘要之外的视频来源', async () => {
     const original = value(); original.contexts[0]!.title = 'Battery Health and Charging';
     const saved = await book.saveEntry(original);

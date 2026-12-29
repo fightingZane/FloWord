@@ -52,7 +52,14 @@ export async function handleWordbookMessage(message: unknown, sender: MessageSen
         const directNative = !replaceId && request.autoExamTags === true && extensionPage;
         const proposed = directNative ? Object.keys(await recommendStudyTags(draft ?? {})) : [];
         const value = directNative && draft ? { ...draft, examTags: [...new Set([...(draft.examTags ?? []), ...proposed])] } : draft;
-        result = { entry: await saveEntry(value, replaceId) };
+        const native = extensionPage && sender.id === 'flowword-desktop';
+        const exampleMeaning = native && typeof request.exampleMeaning === 'string' ? request.exampleMeaning : undefined;
+        result = { entry: await saveEntry(value, replaceId, {
+          fillMissingMeaning: native && request.fillMissingMeaning === true,
+          preserveCaptures: native && request.preserveCaptures === true,
+          exampleMeaning,
+          wordMeaning: native && typeof request.wordMeaning === 'string' ? request.wordMeaning : undefined,
+        }) };
         if (Array.isArray(request.dismissedStudyTags)) await updateStudyTags(undefined, request.dismissedStudyTags).catch(() => {});
         changed = true;
         break;

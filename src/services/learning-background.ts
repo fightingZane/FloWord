@@ -20,7 +20,8 @@ export async function learningLanguage(text: string, allowJapaneseHan = false): 
   const settings = await readLanguageSettings();
   // 默认配置保留原来翻译请求对技术文本、代码和短片段的处理
   const explicitJapaneseWord = allowJapaneseHan && settings.primary === 'ja' && /^\p{Script=Han}+$/u.test(text.trim());
-  const source = settings.enabled.length === 1 && settings.primary === 'en' ? 'en' : explicitJapaneseWord ? 'ja' : detectLanguage(text, settings);
+  const forcedJapanese = settings.detect === 'primary' && settings.primary === 'ja' && /^[\p{Script=Han}\s。、！？]+$/u.test(text.trim());
+  const source = settings.enabled.length === 1 && settings.primary === 'en' ? 'en' : explicitJapaneseWord || forcedJapanese ? 'ja' : detectLanguage(text, settings);
   if (!source) throw new Error('文字不在当前学习语言范围内');
   return { source, target: settings.target };
 }

@@ -1,5 +1,5 @@
 import type { WordbookEntry } from '../core/types';
-import { allCanonicalEntries, deleteEntries, saveCanonical } from './archive';
+import { allCanonicalEntries, deleteEntries, saveCanonical, type SaveOptions } from './archive';
 
 export { validateEntry, mergeEntries, BACKUP_LIMITS } from './data-validation';
 export { queryEntries, savedEntryIds, videoSummaries, bookSummary, entryOccurrences, updateOccurrence, batchEntries, deleteEntries, undoDelete, exportBackup, importBackup, validateBackup, reviewDue, reviewDueCount, gradeReview } from './archive';
@@ -7,7 +7,9 @@ export type { WordbookBackup, ResolvedOccurrence, ReviewCard } from './archive';
 
 // saveEntry 保存value收藏或编辑replaceId旧词条，词条和语境由同一库事务提交
 // 普通重复收藏合并标签，明确编辑替换分类，失败不留下半成功资料
-export async function saveEntry(value: unknown, replaceId?: string): Promise<WordbookEntry> { return saveCanonical(value, replaceId); }
+export async function saveEntry(value: unknown, replaceId?: string, options?: SaveOptions): Promise<WordbookEntry> {
+  return saveCanonical(value, replaceId, false, options);
+}
 
 // allEntries 读取完整收藏列表，无参数，仅兼容旧界面和收藏状态检查
 // Quick和完整词本列表优先使用queryEntries分页，首次调用会安全迁移旧库

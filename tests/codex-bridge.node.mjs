@@ -8,16 +8,33 @@ import { BridgeError, BRIDGE_ENDPOINT, MAX_BODY_BYTES, buildExecArguments, build
   outputSchema, restrictedEnvironment, validateInput, validateOutput } from '../scripts/codex-bridge.mjs';
 
 const PROJECT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-test('讲解独享问题与历史字段，每项限长且只接受中文 answer', () => {
+test('整段问答传入完整原文，原有术语长度限制仍生效', () => {
+  const draft = { task: 'explain', sentence: 'Une bibliothèque ouverte. '.repeat(12), question: '解释这段话', length: 'brief', language: 'fr', targetLanguage: 'zh-TW' };
+  assert.throws(() => validateInput(draft));
+  const input = validateInput({ ...draft, passage: true });
+  assert.match(buildPrompt(input), /French passage in Traditional Chinese/);
+  assert.ok(buildPrompt(input).includes(draft.sentence));
+  assert.throws(() => validateInput({ ...draft, passage: true, context: ['Extra.'] }));
+  assert.throws(() => validateInput({ ...draft, passage: true, sentence: 'x'.repeat(6001) }));
+  assert.throws(() => validateInput({ ...draft, passage: 'yes' }));
+});
+
+test('讲解独享问题与历史字段，每项限长、支持学习语言且只接受中文 answer', () => {
   const draft = { task: 'explain', sentence: 'Transformer', context: ['It uses attention.'], question: '它是什么？',
     history: [{ question: '怎么用？', answer: '常用于处理序列。' }], length: 'brief' };
   const input = validateInput(draft);
   assert.deepEqual(outputSchema('explain').required, ['answer']);
   assert.match(buildPrompt(input), /一句话：/);
   assert.deepEqual(validateOutput({ answer: '一句话：一种模型结构。' }, input), { answer: '一句话：一种模型结构。' });
-  for (const patch of [{ task: 'translate' }, { question: '字'.repeat(301) }, { history: [{ ...draft.history[0], tool: 'invalid' }] }, { sentence: '术语' }]) {
+  const frInput = validateInput({ ...draft, sentence: 'café au lait', context: ["Un café au lait, s'il vous plaît."], language: 'fr', targetLanguage: 'zh-TW' });
+  assert.match(buildPrompt(frInput), /French terms/);
+  assert.match(buildPrompt(frInput), /Traditional Chinese/);
+  const jaInput = validateInput({ ...draft, sentence: '勉強', context: ['毎日日本語を勉強します。'], language: 'ja' });
+  assert.match(buildPrompt(jaInput), /Japanese terms/);
+  for (const patch of [{ task: 'translate' }, { question: '字'.repeat(301) }, { history: [{ ...draft.history[0], tool: 'invalid' }] }, { sentence: '术语' }, { language: 'xx' }, { language: 'ja', sentence: 'Transformer' }]) {
     assert.throws(() => validateInput({ ...draft, ...patch }));
   }
+  assert.throws(() => validateInput({ task: 'translate', sentence: 'A test.', language: 'fr' }));
   assert.throws(() => validateOutput({ answer: 'English only' }, input));
   assert.throws(() => validateOutput({ answer: '中文', url: 'https://fixture.test' }, input));
 });

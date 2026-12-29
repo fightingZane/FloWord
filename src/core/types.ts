@@ -105,6 +105,7 @@ export type SourceKind = 'video' | 'web' | 'desktop';
 export interface SourceQuote { exact: string; prefix?: string; suffix?: string }
 export interface DesktopSource { process: string; method: 'subtitle' | 'selection' | 'capture' | 'live-captions'; videoUrl?: string; videoKey?: string }
 export interface LearningContext {
+  wordStart?: number; // 桌面端同一句有多个相同单词时，记录用户点中的 UTF-16 起点
   sentence: string;
   url?: string;
   source?: { kind: SourceKind; quote?: SourceQuote; desktop?: DesktopSource };   // 旧资料缺失时按视频处理

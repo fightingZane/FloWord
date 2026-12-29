@@ -48,6 +48,14 @@ export function quizRange(sentence: string, term: string, language: WordbookEntr
   return null;
 }
 
+// 明确点选过具体位置时只接受该位置。其余收藏继续使用原来的整句查找方式。
+export function occurrenceRange(sentence: string, text: string, language: WordbookEntry['language'], wordStart?: number) {
+  if (wordStart === undefined) return quizRange(sentence, text, language);
+  if (!Number.isSafeInteger(wordStart) || wordStart < 0 || wordStart >= sentence.length) return null;
+  const found = quizRange(sentence.slice(wordStart), text, language);
+  return found?.start === 0 ? { start: wordStart, end: wordStart + found.end } : null;
+}
+
 export function cropQuizSentence(sentence: string, range: ReviewQuiz['range']): Pick<ReviewQuiz, 'sentence' | 'range'> {
   const words = tokens(sentence);
   if (words.length <= 40) return { sentence, range };
@@ -114,7 +122,8 @@ export function makeReviewQuiz(entry: WordbookEntry, contexts: QuizContext[], bo
   const context = selectQuizContext(contexts, repetitions, settings.previousContextId);
   const term = entry.lemma?.trim() || entry.text;
   const original = context?.capture.sentence ?? '';
-  const fullRange = quizRange(original, entry.text, entry.language) ?? quizRange(original, term, entry.language);
+  const fullRange = occurrenceRange(original, entry.text, entry.language, context?.capture.wordStart)
+    ?? occurrenceRange(original, term, entry.language, context?.capture.wordStart);
   const detail = cropQuizSentence(original, fullRange);
   const base = { ...detail, ...(context?.id ? { contextId: context.id } : {}), hint: context?.capture.translation ?? '' };
   const meaning = coreMeaning(context?.translation ?? '') || coreMeaning(entry.translation);

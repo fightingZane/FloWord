@@ -1,7 +1,7 @@
 import { DEFAULT_PROVIDER, readProvider, saveProvider, validateProvider, type ProviderConfig } from '../../src/storage/provider';
 
 const bridge = (window as any).flowwordDesktop;
-const NATIVE_TYPES = new Set(['DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
+const NATIVE_TYPES = new Set(['DESKTOP_REVIEW_CARDS', 'DESKTOP_EXAMPLE_CHECK', 'DESKTOP_BOOK_ENTRY', 'DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
 
 // providerPublic 读取模型配置并去掉密钥，只告诉界面是否已保存过密钥
 async function providerPublic() {
@@ -86,6 +86,42 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
   if (!message || !NATIVE_TYPES.has(message.type)) return undefined;
   try {
     switch (message.type) {
+      case 'DESKTOP_REVIEW_CARDS': {
+        const { reviewWithExamples } = await import('../../src/storage/archive');
+        const { studyExamples, sentenceQuiz, starterCards } = await import('./native-sentences');
+        const practiceId = typeof message.practiceId === 'string' ? message.practiceId : undefined;
+        const entryIds = message.practiceIds;
+        const recent = message.recent === true && !practiceId && entryIds === undefined;
+        const { cards: selected, sentences } = await reviewWithExamples({ recent, entryId: practiceId, entryIds });
+        if (!selected.length && recent) return { ok: true, cards: starterCards() };
+        if (!selected.length && practiceId) throw new Error('没有找到这条收藏，请返回单词本刷新。');
+        const cards = selected.map(card => {
+          const contexts = card.contexts.length ? card.contexts : card.entry.contexts.map(capture => ({ capture }));
+          const examples = studyExamples(card.entry, contexts, card.quiz?.contextId, sentences.get(card.entry.language || 'en'));
+          return { ...card, examples };
+        });
+        return { ok: true, cards: cards.map(card => ({ ...card, quiz: sentenceQuiz(card.quiz, card.examples[0]) })) };
+      }
+      case 'DESKTOP_EXAMPLE_CHECK': {
+        const { entryById } = await import('../../src/storage/archive');
+        const { exampleFor } = await import('./native-sentences');
+        const { validateEntry } = await import('../../src/storage/data-validation');
+        const entry = message.id ? await entryById(message.id) : validateEntry(message.draft);
+        if (!entry || typeof message.sentence !== 'string') throw new Error('请重新打开词条');
+        const example = exampleFor(entry, message.sentence);
+        if (!example) throw new Error('请填写包含目标词的完整例句。');
+        return { ok: true, example };
+      }
+      case 'DESKTOP_BOOK_ENTRY': {
+        const { entryById } = await import('../../src/storage/archive');
+        const { entryIdentity, isLanguage } = await import('../../src/core/languages');
+        const id = typeof message.id === 'string' ? message.id : (
+          typeof message.text === 'string' && ['word', 'phrase', 'sentence'].includes(message.kind) && isLanguage(message.language)
+            ? entryIdentity(message.kind, message.text, message.language) : ''
+        );
+        const entry = await entryById(id);
+        return { ok: true, id, entry: entry ?? null };
+      }
       case 'DESKTOP_PROVIDER_GET': return providerPublic();
       case 'DESKTOP_PROVIDER_PRESET': { const { cloudPreset } = await import('../../entrypoints/settings/connection-config'); return { ok: true, preset: cloudPreset(message.name === 'openai' ? 'openai' : 'deepseek', message.protocol) }; }
       case 'DESKTOP_PROVIDER_SAVE': { const value = await resolveConfig(message.config, message.cliConnection); await authorize(value); await saveProvider(value); await notifyChanged(); return providerPublic(); }
@@ -102,7 +138,9 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
         const image = new Image(); image.src = String(message.image); await image.decode();
         const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; canvas.getContext('2d')!.drawImage(image, 0, 0);
         const { recognizeLocalImage } = await import('../../src/services/local-ocr'); const { layoutOcrLines, layoutOcrText } = await import('../../src/core/ocr-layout');
-        const result = await recognizeLocalImage(canvas, undefined, true);
+        const { isLanguage } = await import('../../src/core/languages');
+        const language = isLanguage(message.language) ? message.language : 'en';
+        const result = await recognizeLocalImage(canvas, undefined, true, language);
         const layout = result.lines.length ? layoutOcrLines(result.lines) : layoutOcrText(result.text);
         return { ok: true, text: layout.text, blocks: layout.blocks, units: layout.units, defaultMode: layout.defaultMode, lines: result.lines, confidence: result.confidence };
       }
