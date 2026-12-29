@@ -198,7 +198,7 @@ internal sealed partial class LookupPage : AppPage
         position = next;
         var item = recent[position];
         mode.SelectedIndex = item.Mode;
-        direction.Set(item.Direction);
+        direction.Set(item.Direction.Resolve(item.Text) == item.Pair ? item.Direction : item.Pair);
         Run(item.Text, remember: false, restored: item);
         UpdateArrows();
     }
@@ -227,7 +227,7 @@ internal sealed partial class LookupPage : AppPage
         var capture = Ui.Button("开始框选", "\uE7A8", () => _ = App.Capture.Start(hideMain: true));
         var paste = Ui.Button("翻译剪贴板", "\uE8C8", () => _ = ClipboardTools.Translate());
         results.Children.Add(Ui.Card(Ui.Stack(10, Ui.Strong("从屏幕或剪贴板取词", 16),
-            Ui.Body2("输入时可预览本机词典释义。查整句时，点单词就能查看词义。"),
+            Ui.Body2("英语单词可直接预览释义，离线时也能用中文查英文。查整句时，点词看含义。"),
             Ui.Wrap(8, capture, paste)), 20));
     }
 
@@ -256,8 +256,8 @@ internal sealed partial class LookupPage : AppPage
             results.Children.Add(Ui.Body2("内容超过 2,000 个字符，请分成几段再查。原文已保留。"));
             return;
         }
-        var pair = direction.Value.Resolve(text);
         var entry = restored ?? new Query(text, mode.SelectedIndex, direction.Value);
+        var pair = entry.Pair;
         if (remember)
         {
             unsent = null;
@@ -265,19 +265,21 @@ internal sealed partial class LookupPage : AppPage
             else { position = -1; UpdateArrows(); }
         }
         // 明确译向或中文输入进入互译，不再把“你好”交给英文例句接口。
-        var manual = direction.Value.Source != TextDirection.Auto || direction.Value.Target != TextDirection.Auto;
+        var manual = entry.Direction.Source != TextDirection.Auto || entry.Direction.Target != TextDirection.Auto;
         var canLearn = !pair.ChineseSource && LearningLanguages.Enabled.Contains(pair.Source) &&
             (LearningLanguages.Forced is null || LearningLanguages.Forced == pair.Source);
-        if (translate && (pair.ChineseSource || !pair.ChineseTarget || !canLearn ||
-            (mode.SelectedIndex != 1 && manual)))
+        if (translate && (entry.View == "translation" || (entry.View == "" &&
+            (pair.ChineseSource || !pair.ChineseTarget || !canLearn || (mode.SelectedIndex != 1 && manual)))))
         {
-            _ = RenderTranslation(entry, pair, current);
+            entry.View = "translation";
+            _ = RenderTranslation(entry, pair, current, restored is not null);
             return;
         }
         var isSentence = mode.SelectedIndex == 2 || (mode.SelectedIndex != 1 &&
             (text.Split(' ').Length > 4 || Regex.IsMatch(text, "[.!?。！？][\"'”’)]?$")));
-        if (isSentence)
+        if (entry.View == "sentence" || (entry.View == "" && isSentence))
         {
+            entry.View = "sentence";
             // 共用划词卡的取消、离线和重试逻辑，保存时只读成功译文，绝不从提示文字回填词本
             sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, FontSize = 21, Caption = "点击原文中的单词查义" };
             results.Children.Add(Ui.Card(Ui.Stack(18, sentence.Body, sentence.Footer), 22));
@@ -286,23 +288,32 @@ internal sealed partial class LookupPage : AppPage
                 if (version == current && sentence?.Translation is { Length: > 0 } result && result != translated)
                     RecordResult(entry, result);
             };
-            sentence.SetText(text, translate);
+            sentence.SetText(text, translate && restored is null, language: pair.Source, historyTranslation: entry.Result);
+            translated = entry.Result;
         }
         else
         {
+            entry.View = "term";
             if (WordInSentence.Split(text, Core.LearningLanguages.Forced ?? Core.LearningLanguages.Primary).Count > 1)
             {
                 sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, PhraseHeading = true };
                 sentence.SetText(text, false);
             }
-            if (WordLookup.Local(text, pair.Source) is { } local) RecordResult(entry, local.FirstSense);
-            results.Children.Add(LearningViews.WordDetails(text, Save, () => current == version, phraseHeading: sentence?.Body));
+            if (WordLookup.Local(text, pair.Source) is { } local)
+            {
+                entry.Dictionary = true;
+                RecordResult(entry, local.FirstSense);
+            }
+            else translated = entry.Result;
+            results.Children.Add(LearningViews.WordDetails(text, Save, () => current == version,
+                language: pair.Source, phraseHeading: sentence?.Body, historyMeaning: restored?.Result,
+                rememberMeaning: result => { if (version == current) RecordResult(entry, result); }));
             if (AskPresets.IsTerm(text)) results.Children.Add(AskCard.Inline(text));
         }
         Motion.Enter(results.Children.Cast<UIElement>(), 8, 28, 180);
     }
 
-    private async Task RenderTranslation(Query entry, TextDirection pair, int current)
+    private async Task RenderTranslation(Query entry, TextDirection pair, int current, bool replay, ChineseLookup.Choice[]? options = null)
     {
         var text = entry.Text;
         var route = TextDirection.Name(pair.Source) + "  →  " + TextDirection.Name(pair.Target);
@@ -313,17 +324,37 @@ internal sealed partial class LookupPage : AppPage
             body.Children.Add(Ui.Body2("原文和译文语言相同，换一个目标语言就能翻译。"));
             return;
         }
+        if (replay && entry.Result.Length == 0)
+        {
+            body.Children.Add(Ui.WithAction(Ui.Body2("这条记录没有保存译文。"), Ui.Button("重新查询", click: () => Run(text))));
+            return;
+        }
         using var request = new CancellationTokenSource();
         translating = request;
-        var pending = Ui.WithAction(Ui.Body2("正在翻译…"), Ui.Link("停止", request.Cancel));
+        var offline = !App.Settings.Flag("flowword.onlineTranslation.v1");
+        var reverse = pair.ChineseSource && pair.Target == "en" && (replay ? entry.Dictionary : offline);
+        var pending = Ui.WithAction(Ui.Body2(reverse ? "正在查本机词典…" : "正在翻译…"), Ui.Link("停止", request.Cancel));
         body.Children.Add(pending);
         try
         {
             var result = entry.Result;
-            if (result.Length == 0)
+            if (reverse)
             {
-                if (!App.Settings.Flag("flowword.onlineTranslation.v1") && pair.Source == "en" && pair.ChineseTarget && WordLookup.Local(text, "en") is { } local)
+                options ??= await ChineseLookup.Find(text, request.Token);
+                if (result.Length == 0)
+                {
+                    if (options.Length == 0) throw new InvalidOperationException("本机词典没有完整匹配。可试试更短的中文词语，或开启联网翻译整句。");
+                    result = options[0].Word;
+                    entry.Dictionary = true;
+                }
+            }
+            else if (result.Length == 0)
+            {
+                if (offline && pair.Source == "en" && pair.ChineseTarget && WordLookup.Local(text, "en") is { } local)
+                {
                     result = TextDirection.Chinese(local.Meaning, pair.Target);
+                    entry.Dictionary = true;
+                }
                 else result = await pair.Translate(text, request.Token);
             }
             if (version != current || request.IsCancellationRequested) return;
@@ -340,6 +371,11 @@ internal sealed partial class LookupPage : AppPage
                 main.IsTextSelectionEnabled = true;
                 Ui.AutomationName(main, "译文 " + result);
                 body.Children.Add(main);
+            }
+            if (entry.Dictionary)
+            {
+                var sense = options?.FirstOrDefault(item => item.Word == result)?.Gloss;
+                body.Children.Add(Ui.Body2(sense is null ? "离线词典" : "离线参考 · " + sense));
             }
             var copy = Ui.Button("复制译文", "\uE8C8", () => { ClipboardGrab.WriteText(result); App.Shell?.Notice("译文已复制", false); });
             var actions = Ui.Wrap(8, copy);
@@ -363,6 +399,34 @@ internal sealed partial class LookupPage : AppPage
                 }
             }
             body.Children.Add(actions);
+            if (options is { Length: > 1 })
+            {
+                var alternatives = Ui.Stack(4, Ui.Caption("其他译法 · 点选后可朗读或收藏"));
+                foreach (var option in options.Where(option => option.Word != result))
+                {
+                    var choose = Ui.Link(option.Word, () =>
+                    {
+                        if (version != current) return;
+                        ClearResults();
+                        RecordResult(entry, option.Word);
+                        _ = RenderTranslation(entry, pair, version, true, options);
+                    });
+                    Ui.AutomationName(choose, "选择译法 " + option.Word);
+                    var hint = Ui.Body2(option.Gloss);
+                    hint.MaxLines = 2;
+                    hint.TextTrimming = TextTrimming.CharacterEllipsis;
+                    choose.MinWidth = 114;
+                    choose.HorizontalContentAlignment = HorizontalAlignment.Left;
+                    var row = new Grid { ColumnSpacing = 10 };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition());
+                    Grid.SetColumn(hint, 1);
+                    row.Children.Add(choose);
+                    row.Children.Add(hint);
+                    alternatives.Children.Add(row);
+                }
+                results.Children.Add(Ui.Card(alternatives, 16));
+            }
         }
         catch (Exception error)
         {

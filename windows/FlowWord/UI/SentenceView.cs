@@ -114,7 +114,7 @@ internal sealed partial class SentenceView : ICardContent
     }
 
     // SetText 显示识别或选中的 value；translate 为真且联网翻译已开启时立即翻译
-    public void SetText(string value, bool translate, string context = "", string? language = null)
+    public void SetText(string value, bool translate, string context = "", string? language = null, string historyTranslation = "")
     {
         Cancel(); translating = explaining = editing = needsSetup = false; TranslateRequested = ManuallyEdited = false;
         online = App.Settings.Flag("flowword.onlineTranslation.v1");
@@ -123,7 +123,7 @@ internal sealed partial class SentenceView : ICardContent
         detectedLanguage = null;
         units.Clear(); blockTranslations.Clear(); failedUnits.Clear(); lastSavedId = ""; lastSavedExamTags.Clear(); lastRecommendedExamTags.Clear();
         text = string.Join('\n', (value ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(line => Regex.Replace(line, "[ \t]+", " ").TrimEnd())).Trim();
-        translation = ""; error = ""; notice = ""; expressions = new JsonArray(); saved.Clear();
+        translation = historyTranslation; error = ""; notice = ""; expressions = new JsonArray(); saved.Clear();
         local = LookupSentence || HasStructuredLayout ? null : WordLookup.Local(text, Language);
         status = text.Length > 0 ? "ready" : "empty";
         Render();
@@ -326,7 +326,7 @@ internal sealed partial class SentenceView : ICardContent
                 }
                 if (!IsMultiGroup && translating && translation.Length == 0) Body.Children.Add(LearningViews.Skeleton(2));
                 if (!IsMultiGroup && translation.Length > 0) { var block = Ui.Text(translation, 16); block.IsTextSelectionEnabled = true; Body.Children.Add(block); }
-                if (!online && !OnlyCode && local is null) Body.Children.Add(OfflineNote());
+                if (!online && !OnlyCode && local is null && translation.Length == 0) Body.Children.Add(OfflineNote());
                 foreach (var item in expressions.OfType<JsonObject>())
                 {
                     var expressionText = item["text"]?.ToString() ?? "";

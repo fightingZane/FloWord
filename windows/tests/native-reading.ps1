@@ -26,7 +26,12 @@ function Check-Directions {
   (Find-UxElement $main '搜索查词历史').GetCurrentPattern($V).SetValue('Bonjour')
   Start-Sleep -Milliseconds 230
   Add-UxCheck '查词历史可用译文筛选' ((Find-UxElement $main '历史查询 Hello' 0) -and !(Find-UxElement $main '历史查询 你好' 0)) 'Bonjour'
+  (Find-UxElement $main '搜索查词历史').GetCurrentPattern($V).SetValue('法语')
+  Start-Sleep -Milliseconds 220
+  Add-UxCheck '历史支持按实际译向搜索' ((Find-UxElement $main '历史查询 Hello' 0) -and (Find-UxElement $main 'Bonjour' 0) -and !(Find-UxElement $main '历史查询 你好' 0)) '法语'
   Save-UxShot $main 'history'
+  (Find-UxElement $main '搜索查词历史').GetCurrentPattern($V).SetValue('Bonjour')
+  Start-Sleep -Milliseconds 220
   $toggle=[System.Windows.Automation.TogglePattern]::Pattern
   (Find-UxElement $main '退出后保留在本机').GetCurrentPattern($toggle).Toggle()
   Start-Sleep -Milliseconds 300
@@ -52,7 +57,39 @@ function Check-Directions {
   [void](Invoke-UxCommand @{type='lookup-check';source='zh-CN';target='en'})
   [void](Wait-Reading 'lookup-check' {param($s) !$s.working})
   Add-UxCheck '未开启联网时显示设置入口，保留原文' ((Find-UxElement $main '翻译设置' 2) -and (Invoke-UxCommand @{type='lookup-check'}).text -eq '汉语学习') '离线'
+  Invoke-UxButton $main '上一条查询'
+  $replay=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Add-UxCheck '回看简繁翻译直接复用保存结果' ($replay.result -eq '漢語學習') $replay.result
+  Open-UxPage 'lookup' '中文测试'
+  [void](Invoke-UxCommand @{type='lookup-check';source='zh-TW';target='en'})
+  foreach ($case in @(@('你好！','hello'),@('蘋果','apple'),@('工程师','engineer'),@('世界','world'),@('電腦','computer'))) {
+    Open-UxPage 'lookup' $case[0]
+    $word=Wait-Reading 'lookup-check' {param($s) !$s.working}
+    Add-UxCheck "关闭联网可查 $($case[0])" ($word.result -eq $case[1] -and (Find-UxElement $main '复制译文' 0)) $word.result
+  }
+  Open-UxPage 'lookup' '翻译'
+  $word=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Save-UxShot $main 'offline-choices'
+  $other=if($word.result -eq 'translate'){'translation'}else{'translate'}
+  Invoke-UxButton $main "选择译法 $other"
+  $choice=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Add-UxCheck '一词多义可改选译法，历史不重复记' ($choice.result -eq $other -and $choice.count -eq $word.count) $choice.result
+  Open-UxPage 'lookup' '请把这本书放在桌上。'
+  $long=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Add-UxCheck '不把句中局部命中当作整句译文' (!$long.result -and (Find-UxElement $main '翻译设置' 0)) $long.result
   [void](Invoke-UxCommand @{type='settings';patch=@{'flowword.onlineTranslation.v1'=$true}})
+  Invoke-UxButton $main '上一条查询'
+  $saved=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Add-UxCheck '联网后回看仍是自己选的离线结果' ($saved.result -eq $other) $saved.result
+  Invoke-UxButton $main '下一条查询'
+  $empty=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  Add-UxCheck '历史缺少译文时不自动提交请求' (!$empty.result -and (Find-UxElement $main '重新查询' 0)) $empty.result
+  (Find-UxElement $main '查词或翻译输入').GetCurrentPattern($V).SetValue('')
+  [void](Invoke-UxCommand @{type='lookup-check';source='auto';target='auto'})
+  Open-UxPage 'lookup' 'apple'
+  Open-UxPage 'lookup' 'river'
+  Invoke-UxButton $main '上一条查询'
+  Add-UxCheck '回看单词只加载本机释义，AI 例句按需请求' ((Find-UxElement $main '加载双语例句' 1) -and (Invoke-UxCommand @{type='lookup-check'}).result -match '苹果') 'apple'
 }
 function Check-Bilingual {
   Open-UxPage 'video'

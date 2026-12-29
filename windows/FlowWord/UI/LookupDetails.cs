@@ -64,12 +64,13 @@ internal static partial class LearningViews
     }
 
     // WordDetails 先展示本机词典。主窗口已收藏时可直达词条，语境浮层仍可追加本次原句。
-    public static StackPanel WordDetails(string raw, Func<string, string, string, string, Task<bool>> save, Func<bool> current, bool compact = false, Action<string>? ask = null, string? language = null, StackPanel? phraseHeading = null)
+    public static StackPanel WordDetails(string raw, Func<string, string, string, string, Task<bool>> save, Func<bool> current, bool compact = false, Action<string>? ask = null, string? language = null, StackPanel? phraseHeading = null,
+        string? historyMeaning = null, Action<string>? rememberMeaning = null)
     {
         var resolvedLanguage = Speech.ResolveLanguage(raw, language);
         var definition = WordLookup.Local(raw, resolvedLanguage);
         var word = definition?.Word ?? raw;
-        var meaning = definition?.Meaning ?? "";
+        var meaning = definition?.Meaning ?? historyMeaning ?? "";
         var kind = raw.Contains(' ') ? "phrase" : "word";
         var speak = SpeakButton(word, resolvedLanguage);
         var heading = phraseHeading is null ? Ui.Stack(2, Ui.Strong(word, compact ? 19 : 28)) : Ui.Stack(2, phraseHeading);
@@ -192,9 +193,14 @@ internal static partial class LearningViews
         if (App.Settings.Flag("flowword.onlineTranslation.v1"))
         {
             body.Children.Add(Ui.Card(Ui.Stack(8, Ui.Strong("AI 双语例句", 15), examples), 16));
-            _ = LoadExamples();
+            if (historyMeaning is null) _ = LoadExamples();
+            else
+            {
+                examples.Children.Clear();
+                examples.Children.Add(Ui.Link("加载双语例句", () => _ = LoadExamples()));
+            }
         }
-        else if (definition is null)
+        else if (meaning.Length == 0)
         {
             offline.Children.Add(Ui.Link("配置联网翻译与例句", () => App.Shell?.Open("settings", "model")));
         }
@@ -234,7 +240,11 @@ internal static partial class LearningViews
             }
             if (result["translation"]?.ToString() is { Length: > 0 } translation)
             {
-                if (meaning.Length == 0) gloss.Text = meaning = translation;
+                if (meaning.Length == 0)
+                {
+                    gloss.Text = meaning = translation;
+                    rememberMeaning?.Invoke(translation);
+                }
                 else examples.Children.Add(Ui.Text(translation, 15));
             }
             foreach (var example in (result["examples"] as JsonArray)?.OfType<JsonObject>() ?? [])

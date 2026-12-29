@@ -18,6 +18,10 @@ internal sealed partial class LookupPage
     private sealed record Query(string Text, int Mode, TextDirection Direction)
     {
         public string Result = "";
+        public TextDirection Pair { get; init; } = Direction.Resolve(Text);
+        public string Route => TextDirection.Name(Pair.Source) + " → " + TextDirection.Name(Pair.Target);
+        public bool Dictionary;
+        public string View = "";
     }
 
     private void LoadHistory()
@@ -34,7 +38,14 @@ internal sealed partial class LookupPage
             if (string.IsNullOrWhiteSpace(text) || text.Length > 2000) continue;
             if (!int.TryParse(item["mode"]?.ToString(), out var mode) || mode is < 0 or > 2) continue;
             var pair = new TextDirection(TextDirection.Checked(item["source"]?.ToString()), TextDirection.Checked(item["target"]?.ToString()));
-            recent.Add(new Query(text, mode, pair) { Result = item["result"]?.ToString() is { Length: <= 12000 } result ? result : "" });
+            var resolved = new TextDirection(TextDirection.Checked(item["from"]?.ToString()), TextDirection.Checked(item["to"]?.ToString()));
+            recent.Add(new Query(text, mode, pair)
+            {
+                Pair = resolved.Source == TextDirection.Auto || resolved.Target == TextDirection.Auto ? pair.Resolve(text) : resolved,
+                Result = item["result"]?.ToString() is { Length: <= 12000 } result ? result : "",
+                Dictionary = item["dictionary"]?.ToString() == "true",
+                View = item["view"]?.ToString() is "term" or "sentence" or "translation" ? item["view"]!.ToString() : "",
+            });
         }
     }
 
@@ -49,6 +60,10 @@ internal sealed partial class LookupPage
                 var row = item.Direction.ToJson();
                 row["text"] = item.Text;
                 row["mode"] = item.Mode;
+                row["from"] = item.Pair.Source;
+                row["to"] = item.Pair.Target;
+                row["dictionary"] = item.Dictionary;
+                row["view"] = item.View;
                 row["result"] = item.Result;
                 rows.Add(row);
             }
@@ -66,14 +81,14 @@ internal sealed partial class LookupPage
     private void RecordResult(Query entry, string value)
     {
         translated = value;
-        if (!recent.Exists(item => ReferenceEquals(item, entry)) || entry.Result == value) return;
+        if (entry.Result == value) return;
         entry.Result = value;
-        if (persistQueries) StoreHistory();
+        if (persistQueries && recent.Exists(item => ReferenceEquals(item, entry))) StoreHistory();
     }
 
     private void Remember(Query item)
     {
-        recent.RemoveAll(previous => previous.Text == item.Text && previous.Mode == item.Mode && previous.Direction == item.Direction);
+        recent.RemoveAll(previous => previous.Text == item.Text && previous.Mode == item.Mode && previous.Direction == item.Direction && previous.Pair == item.Pair);
         recent.Insert(0, item);
         if (recent.Count > MaxQueries) recent.RemoveAt(MaxQueries);
         position = 0;
@@ -90,7 +105,7 @@ internal sealed partial class LookupPage
     private void ShowHistory()
     {
         if (historyHost.Child is not null) { CloseHistory(); return; }
-        var search = new TextBox { PlaceholderText = "搜索原文或译文", MaxLength = 200 };
+        var search = new TextBox { PlaceholderText = "搜索原文、译文或语言", MaxLength = 200 };
         Ui.AutomationName(search, "搜索查词历史");
         var list = Ui.Stack(3);
         var view = new ScrollViewer
@@ -115,9 +130,11 @@ internal sealed partial class LookupPage
             var match = search.Text.Trim();
             foreach (var item in recent)
             {
-                if (!item.Text.Contains(match, StringComparison.OrdinalIgnoreCase) && !item.Result.Contains(match, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!item.Text.Contains(match, StringComparison.OrdinalIgnoreCase) && !item.Result.Contains(match, StringComparison.OrdinalIgnoreCase) &&
+                    !item.Route.Contains(match, StringComparison.OrdinalIgnoreCase)) continue;
                 var entry = Ui.Text(item.Text, 15, Microsoft.UI.Text.FontWeights.SemiBold, wrap: false);
-                var label = Ui.Stack(1, entry);
+                entry.TextTrimming = TextTrimming.CharacterEllipsis;
+                var label = Ui.Stack(2, Ui.WithAction(entry, Ui.Caption(item.Route), 8));
                 if (item.Result.Length > 0)
                     label.Children.Add(Ui.Text(item.Result.Replace('\n',' '), 13, null, Ui.Secondary, false));
                 var button = new Button
