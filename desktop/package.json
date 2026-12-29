@@ -4,5 +4,6 @@
   "description": "FloWord 桌面英语学习助手",
   "main": "main.cjs",
   "author": "FloWord",
+  "license": "MIT",
   "private": true
 }

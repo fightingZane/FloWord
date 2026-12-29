@@ -3,6 +3,7 @@
   "description": "英语视频字幕与网页划词学习助手",
   "private": true,
   "version": "0.10.2",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "desktop:build": "node scripts/build-desktop.mjs",

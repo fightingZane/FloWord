@@ -18,6 +18,8 @@
 [![Chrome / Edge](https://img.shields.io/badge/Chrome%20%2F%20Edge-MV3%20联动-2563EB?style=for-the-badge)](INSTALL.md)
 &nbsp;
 [![Offline Ready](https://img.shields.io/badge/离线可用-100%25%20本地优先-10B981?style=for-the-badge)](#为什么放心把英语学习交给-floword)
+&nbsp;
+[![License: MIT](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](LICENSE)
 
 <br />
 
@@ -285,6 +287,12 @@ npm run native:test:ui    # 深浅主题 × 宽窄窗口自动化截图矩阵
     </picture>
   </a>
 </div>
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。随包使用的第三方词典数据与组件（如 [ECDICT](vendor/ecdict/LICENSE)、Tesseract.js、PDF.js 等）仍遵循各自原有的开源协议。
 
 ---
 
