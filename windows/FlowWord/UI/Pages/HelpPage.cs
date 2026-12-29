@@ -29,7 +29,7 @@ internal sealed class HelpPage : AppPage
             Ui.Button("修改快捷键", null, () => App.Shell?.Open("settings", "hotkeys"))));
         root.Children.Add(Ui.Subtitle("翻译与阅读"));
         root.Children.Add(Ui.Body2("查词页可独立选择和交换语言。中文默认译成主学语言，外语默认译成中文。在查词历史里搜索原文或译文，需要跨次保留时勾选「退出后保留在本机」。"));
-        root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。语音转写由 Windows 实时字幕完成，首次使用可按 Win + Ctrl + L 设置语音包。"));
+        root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。电脑声音由本地 Whisper 识别，默认播放设备的所有声音均可能转写。左侧选说话语言，右侧选译文。"));
         root.Children.Add(Ui.Body2("在「PDF 阅读」点段落、翻本页或确认全文翻译。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
         root.Children.Add(Ui.Subtitle("翻译服务"));
         root.Children.Add(Ui.Body2("点词解析优先显示本地释义。已开启联网翻译并配置模型时，只发送所点词和所在句。可在「功能选项 → AI 讲解」关闭点词自动解析。"));

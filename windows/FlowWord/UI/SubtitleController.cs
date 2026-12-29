@@ -12,8 +12,8 @@ namespace FlowWord.UI;
 // SubtitleController 统一悬浮球左键「停一下，看懂这一句」的四档字幕来源：
 // 1. 浏览器里的视频 → 通过原生消息交给 FloWord 扩展（与插件整句/重读/上下句/精听完全一致）
 // 2. 本地视频文件 → 读同名 .srt / .ass / .vtt 或 MKV / MP4 内嵌文字轨道 + 播放器进度，复用扩展同一份组句规则
-// 3. 没有字幕数据 → Windows 实时辅助字幕（听写模式或后台自动听写），按记录的媒体时间重读本句
-// 4. 以上都不可用 → 截屏识别兜底，并在卡片标明来源及「选择字幕文件 / 改用实时辅助字幕」入口
+// 3. 没有字幕数据 → 本地听写（听写模式或后台自动听写），按记录的媒体时间重读本句
+// 4. 以上都不可用 → 截屏识别兜底，并在卡片标明来源及「选择字幕文件 / 改用本地听写」入口
 internal sealed class SubtitleController
 {
     private FloatingCard? card;
@@ -163,7 +163,7 @@ internal sealed class SubtitleController
         if (found is not null) await AddOcrLine(found, await GetPlayerPositionAsync(), observed: true);
     }
 
-    // 设置：native.subtitle = { rewind, browserBridge, localFiles, autoLiveCaptions, noVideoAction, pausedAction, regions, files, offsets, players }
+    // 设置：native.subtitle = { rewind, browserBridge, localFiles, autoLocalSpeech, noVideoAction, pausedAction, regions, files, offsets, players }
     private static JsonObject Options => App.Settings.Get("native.subtitle") as JsonObject ?? new JsonObject();
     public static double RewindSeconds => Options["rewind"]?.GetValue<double>() is double value and > 0 ? value : 3;
     public static string NoVideoAction => Options["noVideoAction"]?.ToString() is "menu" or "hint" ? Options["noVideoAction"]!.ToString() : "capture";
@@ -229,7 +229,7 @@ internal sealed class SubtitleController
         finally { busy = false; App.Ball?.SetState(IsActive ? "paused" : "idle"); }
     }
 
-    // DispatchAsync 先看当前视频是否已暂停（暂停默认直接继续播放），否则按「扩展 → 本地字幕文件 → 实时辅助字幕 → 画面识别」分派
+    // DispatchAsync 先看当前视频是否已暂停（暂停默认直接继续播放），否则按「扩展 → 本地字幕文件 → 本地听写 → 画面识别」分派
     private async Task DispatchAsync(bool captureWithoutVideo, bool forceTranslate)
     {
         var hwnd = PickTarget();
@@ -356,7 +356,7 @@ internal sealed class SubtitleController
             }
         }
 
-        // 档位 3：后台自动实时辅助字幕（已开启且有近期英文语音定稿）
+        // 档位 3：后台自动本地听写（已开启且有近期英文语音定稿）
         if (LiveCaptionMode.Active)
         {
             var session = await PlayerLink.ConnectAsync(hwnd, proc);
@@ -605,7 +605,7 @@ internal sealed class SubtitleController
         {
             "file" => fileOffset == 0 ? "读取本地字幕数据 · 不靠截屏" : $"读取本地字幕数据 · 偏移 {fileOffset:+0.0;-0.0;0} 秒",
             "mpv" => "读取 mpv 播放器字幕数据",
-            "live" => "语音识别（实时辅助字幕）· 可能有少量误差",
+            "live" => "本地语音识别 · 可能有少量误差",
             _ => "画面识别，可能有错字 · 截图不上传",
         };
         view.RecognizeAgain = sourceMode == "ocr" ? ReinterpretFrame : null;
@@ -682,7 +682,7 @@ internal sealed class SubtitleController
         view.Neighbors = Neighbors;
         view.EmptyAction = () => sourceMode == "live" ? null : Ui.Row(6,
             Ui.Button("选择字幕文件", "\uE8E5", () => _ = PickSubtitleFile(), accent: true),
-            Ui.Button("改用实时辅助字幕", "\uE90A", () => _ = SwitchToLiveCaptions()),
+            Ui.Button("改用本地听写", "\uE90A", () => _ = SwitchToLocalSpeech()),
             Ui.Button("框选字幕位置", "\uE7A8", () => _ = PickRegion()));
         card = new FloatingCard(view, false);
         card.Dismissed += async () => { await StopFollowing(false); await StopLoop(); ResetCardData(); App.Ball?.SetState(IsActive ? "paused" : "idle"); };
@@ -795,7 +795,7 @@ internal sealed class SubtitleController
         {
             var upgrade = Ui.Row(6,
                 Ui.Link("选择字幕文件", () => _ = PickSubtitleFile()),
-                Ui.Link("改用实时辅助字幕", () => _ = SwitchToLiveCaptions()));
+                Ui.Link("改用本地听写", () => _ = SwitchToLocalSpeech()));
             stack.Children.Add(upgrade);
         }
         return stack;
@@ -836,10 +836,10 @@ internal sealed class SubtitleController
         catch (Exception error) { App.Log(error); App.Host.Balloon("选择字幕文件失败", error.Message); }
     }
 
-    private async Task SwitchToLiveCaptions()
+    private async Task SwitchToLocalSpeech()
     {
         if (!LiveCaptionMode.Active) _ = LiveCaptionMode.Toggle();
-        App.Host.Balloon("实时辅助字幕", "已切换至听写模式，播放英文声音后再点悬浮球即可直接获取整句。");
+        if (LiveCaptionMode.Active) App.Host.Balloon("本地听写", "播放声音后再点悬浮球即可获取整句。");
         await Task.CompletedTask;
     }
 
@@ -1211,7 +1211,7 @@ internal sealed class SubtitleController
         if (finished is not null) await finished.Task;
     }
 
-    // PresentLive 从实时辅助字幕（单句或带时间范围的历史列表）打开字幕卡
+    // PresentLive 从本地听写（单句或带时间范围的历史列表）打开字幕卡
     public Task PresentLive(string? sentence)
     {
         var entries = sentence is null ? new List<LiveCaptionMode.Entry>() : new List<LiveCaptionMode.Entry> { new(sentence, null, null, DateTimeOffset.UtcNow) };
@@ -1224,7 +1224,7 @@ internal sealed class SubtitleController
         await StopLoop();
         ResetCardData();
         sourceMode = "live";
-        sourceLabel = "实时辅助字幕";
+        sourceLabel = "本地听写";
         LastMethod = "live-captions";
         fallbackNotice = note;
         target = PickTarget();
@@ -1237,7 +1237,7 @@ internal sealed class SubtitleController
             var pausedSmtc = await MediaControl.Pause(session);
             player = new PlayerLink.Session { Kind = pausedSmtc is not null ? "smtc" : "none", Smtc = pausedSmtc, Title = await MediaControl.Title(pausedSmtc) };
         }
-        title = player.Title.Length > 0 ? player.Title : "实时辅助字幕";
+        title = player.Title.Length > 0 ? player.Title : "本地听写";
 
         OpenCard();
         ApplySourceCaption();
@@ -1247,7 +1247,7 @@ internal sealed class SubtitleController
         if (entries.Count == 0 || activeIndex < 0 || activeIndex >= entries.Count)
         {
             view.Source = null;
-            view.SetEmpty("还没有完整的英文实时字幕。播放一段英文声音后再试。");
+            view.SetEmpty("尚未识别到语音。播放一段声音后再试。");
             return;
         }
         foreach (var entry in entries)

@@ -239,8 +239,7 @@ internal static partial class TestHooks
                     case "present-live": await App.Subtitles.PresentLive([new UI.LiveCaptionMode.Entry(command["sentence"]?.ToString() ?? "", null, null, DateTimeOffset.UtcNow)], 0, new PlayerLink.Session { Kind = "none" }); break;
                     case "live-ingest":
                     {
-                        UI.LiveCaptionMode.TestSeed([]);
-                        UI.LiveCaptionMode.IngestRaw(command["raw"]?.ToString() ?? "", "", (double?)command["position"]);
+                        UI.LiveCaptionMode.TestIngest(command["raw"]?.ToString() ?? "", (double?)command["position"]);
                         var snap = UI.LiveCaptionMode.TrySnapshot((double?)command["position"], requireFresh: false);
                         if (snap is { } data) await App.Subtitles.PresentLive(data.Entries, data.ActiveIndex, new PlayerLink.Session { Kind = "none" });
                         else ok = false;

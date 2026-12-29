@@ -14,6 +14,9 @@ internal sealed class VideoPage : AppPage
     private readonly StackPanel statusCard = Ui.Stack(8);
     private readonly StackPanel recent = Ui.Stack(6);
     private readonly Button liveToggle, stream;
+    private readonly TextBlock info = Ui.Body2("");
+    private readonly DirectionPicker languages = new("native.captionDirection", "视频字幕", compact: true);
+    private CancellationTokenSource? installing;
     private readonly ComboBox source = new() { MinWidth = 148 };
     private int recentVersion;
     private Action? bridgeHandler;
@@ -25,21 +28,20 @@ internal sealed class VideoPage : AppPage
         NavigationCacheMode = NavigationCacheMode.Enabled;
 
         root.Children.Add(Ui.WithAction(Ui.Title("视频字幕"), Theme.Picker()));
-        liveToggle = Ui.Button("开启听写模式", "\uE90A", async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); });
+        liveToggle = Ui.Button("仅听写原文", "\uE90A", async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); });
         var player = FeatureOptions.ShortcutLink("toggle-playback", "暂停 / 继续");
         var replay = FeatureOptions.ShortcutLink("repeat-sentence", "重听本句");
         source.Items.Add("电脑声音转文字");
         source.Items.Add("字幕文件");
         source.SelectedIndex = 0;
         Ui.AutomationName(source, "实时翻译来源");
-        stream = Ui.Button("开始实时翻译", "\uE768", async () => await LiveTranslation.Toggle(source.SelectedIndex == 1), accent: true);
-        var info = Ui.Body2("播放视频时实时显示原文与译文。先在 Windows 实时字幕中选好语音包。");
-        source.SelectionChanged += (_, _) => info.Text = source.SelectedIndex == 1
-            ? "跟随当前字幕文件或选择本机字幕，按时间轴预译后两句。"
-            : "播放视频时实时显示原文与译文。先在 Windows 实时字幕中选好语音包。";
-        var intro = Ui.Stack(9, Ui.Subtitle("悬浮双语字幕"), info, Ui.Wrap(8, source, stream),
-            Ui.Caption("开始后将字幕文字发送至已配置的翻译服务，可能计费。声音转写在本机完成。"));
-        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 192), 20));
+        stream = Ui.Button("开始实时翻译", "\uE768", () => _ = StartOrInstall(), accent: true);
+        languages.Root.Width = 300;
+        source.SelectionChanged += (_, _) => RefreshControls();
+        var intro = Ui.Stack(10, Ui.Subtitle("悬浮双语字幕"), info,
+            Ui.Wrap(8, source, languages.Root, stream),
+            Ui.Caption("音频只在本机处理。开启联网翻译时，字幕文字发往已选服务，可能计费。"));
+        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 156), 20));
         root.Children.Add(Ui.Wrap(8, Ui.Strong("点悬浮球暂停查词", 15), player, replay));
         var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
         var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
@@ -57,11 +59,19 @@ internal sealed class VideoPage : AppPage
 
 
         bridgeHandler = () => DispatcherQueue?.TryEnqueue(RefreshStatus);
-        settingsHandler = patch => { if (patch.ContainsKey("native.subtitle") || patch.ContainsKey("native.subtitleRegions")) DispatcherQueue?.TryEnqueue(RefreshStatus); };
+        settingsHandler = patch =>
+        {
+            if (patch.ContainsKey("native.captionDirection"))
+                DispatcherQueue.TryEnqueue(() => languages.Set(TextDirection.Read("native.captionDirection")));
+            if (patch.ContainsKey("native.subtitle") || patch.ContainsKey("native.subtitleRegions") || patch.ContainsKey("flowword.onlineTranslation.v1"))
+                DispatcherQueue.TryEnqueue(RefreshStatus);
+        };
         engineHandler = value => { if (value["message"]?["type"]?.ToString() == "FLOWWORD_DESKTOP_HISTORY_CHANGED") DispatcherQueue?.TryEnqueue(() => _ = RefreshRecent()); };
 
         Loaded += (_, _) =>
         {
+            languages.Set(TextDirection.Read("native.captionDirection"));
+            LiveCaptionMode.Changed += RefreshStatus;
             LiveTranslation.Changed += RefreshStatus;
             BrowserBridge.StatusChanged += bridgeHandler;
             App.Settings.Changed += settingsHandler;
@@ -71,6 +81,7 @@ internal sealed class VideoPage : AppPage
         };
         Unloaded += (_, _) =>
         {
+            LiveCaptionMode.Changed -= RefreshStatus;
             LiveTranslation.Changed -= RefreshStatus;
             BrowserBridge.StatusChanged -= bridgeHandler;
             App.Settings.Changed -= settingsHandler;
@@ -84,14 +95,56 @@ internal sealed class VideoPage : AppPage
         _ = RefreshRecent();
     }
 
+    private async Task StartOrInstall()
+    {
+        if (installing is not null) { installing.Cancel(); return; }
+        if (LiveTranslation.Active || source.SelectedIndex == 1 || SpeechModel.Present)
+        {
+            await LiveTranslation.Toggle(source.SelectedIndex == 1, languages.Value);
+            return;
+        }
+        using var operation = installing = new CancellationTokenSource();
+        RefreshControls();
+        try
+        {
+            var progress = new Progress<int>(value =>
+            {
+                if (operation == installing) info.Text = $"下载本地语音模型 · {value}%";
+            });
+            await SpeechModel.Install(progress, operation.Token);
+            App.Shell?.Notice("模型已安装，点击「开始实时翻译」即可使用。", false);
+        }
+        catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            App.Shell?.Notice("模型下载或校验失败，请检查网络和可用空间后重试。字幕文件仍可使用。", true);
+        }
+        finally { installing = null; RefreshStatus(); }
+    }
+
+    private void RefreshControls()
+    {
+        bool active = LiveTranslation.Active, file = source.SelectedIndex == 1;
+        var needModel = !file && !active && !SpeechModel.Present;
+        source.IsEnabled = !active && installing is null;
+        if (installing is null)
+            info.Text = needModel ? "首次使用需从 Hugging Face 下载 59.7 MB 多语言模型。"
+                : file ? "跟随当前字幕文件或选择本机字幕，按时间轴预译后两句。"
+                : active ? "拖动字幕可移动。移入字幕条，随时更换语言和不透明度。"
+                : "本地识别已就绪。左边选说话的语言，右边选译文。";
+        var label = installing is not null ? "取消下载" : needModel ? "安装语音模型" : active ? "停止实时翻译" : "开始实时翻译";
+        var glyph = active || installing is not null ? "\uE71A" : needModel ? "\uE896" : "\uE768";
+        stream.Content = Ui.Row(8, Ui.Icon(glyph, 15), Ui.Text(label));
+        Ui.AutomationName(stream, label);
+        liveToggle.IsEnabled = !active && SpeechModel.Present && installing is null;
+        liveToggle.Content = Ui.Row(8, Ui.Icon("\uE90A", 16), Ui.Text(LiveCaptionMode.ManualActive ? "停止听写" : "仅听写原文"));
+        Ui.AutomationName(liveToggle, LiveCaptionMode.ManualActive ? "停止听写" : "仅听写原文");
+    }
+
     private void RefreshStatus()
     {
         statusCard.Children.Clear();
-        source.IsEnabled = !LiveTranslation.Active;
-        stream.Content = Ui.Row(8, Ui.Icon(LiveTranslation.Active ? "\uE71A" : "\uE768", 15), Ui.Text(LiveTranslation.Active ? "停止实时翻译" : "开始实时翻译"));
-        Ui.AutomationName(stream, LiveTranslation.Active ? "停止实时翻译" : "开始实时翻译");
-        liveToggle.IsEnabled = !LiveCaptionMode.Relaying;
-        liveToggle.Content = Ui.Row(8, Ui.Icon("\uE90A", 16), new TextBlock { Text = LiveCaptionMode.ManualActive ? "停止听写模式" : "开启听写模式", VerticalAlignment = VerticalAlignment.Center });
+        RefreshControls();
 
         // 1. 浏览器扩展
         string extState;
@@ -126,22 +179,12 @@ internal sealed class VideoPage : AppPage
             localOn ? "已开启 · 自动读取同目录 .srt / .vtt / .ass 与 MKV / MP4 内嵌轨道" : "已关闭",
             Ui.Caption(localOn ? "已开启" : "已关闭")));
 
-        // 3. Windows 实时辅助字幕
-        var win11 = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
-        var liveState = !win11
-            ? "需要 Windows 11 22H2 或更新版本"
-            : LiveCaptionMode.Relaying ? "电脑声音实时翻译中"
-            : LiveCaptionMode.ManualActive
-                ? "听写模式运行中（底部字幕条已显示）"
-                : LiveCaptionMode.Active
-                    ? "后台自动听写运行中"
-                    : "未开启 · 无字幕视频、网课、播客可点「开启听写模式」";
-        FrameworkElement liveAction = !win11
-            ? Ui.Caption("不支持")
-            : Ui.Row(6,
-                Ui.Button(LiveCaptionMode.ManualActive ? "停止" : "开启", null, async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); }),
-                Ui.Button("语音设置", null, () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:speech"))));
-        statusCard.Children.Add(StatusRow("\uE90A", "3. 实时辅助字幕", liveState, liveAction));
+        var liveState = LiveCaptionMode.Relaying ? "正在识别电脑播放的声音"
+            : LiveCaptionMode.ManualActive ? "仅显示原文，不发送翻译"
+            : LiveCaptionMode.Active ? "后台本地听写中"
+            : SpeechModel.Present ? "Whisper Base · 多语言 · 不使用麦克风" : "未安装，可在上方选择电脑声音后下载";
+        statusCard.Children.Add(StatusRow("\uE90A", "3. 本地语音识别", liveState,
+            Ui.Caption(SpeechModel.Present ? "已安装" : "59.7 MB")));
 
         // 4. 画面识别兜底
         var regions = SubtitleController.RegionCount;

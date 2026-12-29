@@ -160,21 +160,6 @@ internal static class Uia
 
     private sealed record Box<T>(T Value);
 
-    // NamedText 从指定窗口的 UIA 元素读取名称，找不到系统字幕元素时返回 null
-    public static Task<string?> NamedText(IntPtr hwnd, string automationId) => Run(() =>
-    {
-        var visited = 0;
-        string? Find(IUIAutomationElement? element, int depth)
-        {
-            if (element is null || depth > 16 || ++visited > 300) return null;
-            if (element.GetCurrentPropertyValue(30011) is string id && id == automationId) return element.GetCurrentPropertyValue(30005) as string;
-            for (var child = walker!.GetFirstChildElement(element); child is not null && visited <= 300; child = walker.GetNextSiblingElement(child))
-                if (Find(child, depth + 1) is { } name) return name;
-            return null;
-        }
-        return Find(automation!.ElementFromHandle(hwnd), 0);
-    }, 450);
-
     // Locate 自动化测试用：在 hwnd 窗口的文档里查找 text，返回它在屏幕上的位置（物理像素：左,上,宽,高）
     public static Task<string?> Locate(IntPtr hwnd, string text) => Run(() =>
     {

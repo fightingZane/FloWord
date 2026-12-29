@@ -23,11 +23,13 @@ internal static class LiveTranslation
     private static readonly Stopwatch manual = new();
     private static double adjustment;
     private static string last = "";
+    private static string detectedSpeech = TextDirection.Auto;
+    private static int utterance = -1;
     private static string[] future = [];
     public static bool Active => session is not null;
     public static event Action? Changed;
 
-    public static async Task Toggle(bool file)
+    public static async Task Toggle(bool file, TextDirection? direction = null)
     {
         if (Active) { Stop(); return; }
         var attempt = ++generation;
@@ -35,13 +37,16 @@ internal static class LiveTranslation
         {
             if (!file)
             {
-                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+                if (!SpeechModel.Present)
                 {
-                    App.Shell?.Notice("电脑声音转写需要 Windows 11 22H2 或更新版本，也可使用字幕文件。", true);
+                    App.Shell?.Notice("请先在视频字幕页安装本地语音模型。", true);
                     return;
                 }
-                Begin(true, "电脑声音");
-                LiveCaptionMode.Attach(AcceptSpeech);
+                Begin(true, "本地听写", direction);
+                LiveCaptionMode.Attach(strip!.Direction.Source, AcceptLocalSpeech, message =>
+                {
+                    if (Active && speech) strip.Render("", "", message);
+                });
                 return;
             }
 
@@ -75,6 +80,7 @@ internal static class LiveTranslation
 
     private static void BeginTimeline(SubtitleFiles.Track track, Func<Task<double?>>? clock)
     {
+        if (LiveCaptionMode.ManualActive) LiveCaptionMode.Stop(keepAutoWatcher: true);
         Begin(false, clock is null ? "手动同步" : "字幕文件");
         cues = track.Cues.OrderBy(x => x.Start).ToArray();
         adjustment = SubtitleFiles.GetOffset(track.SourcePath);
@@ -128,13 +134,14 @@ internal static class LiveTranslation
         translator?.Show(last, strip!.Direction, future);
     }
 
-    private static void Begin(bool fromSpeech, string label)
+    private static void Begin(bool fromSpeech, string label, TextDirection? direction = null)
     {
         speech = fromSpeech;
         previousIndex = int.MinValue;
         adjustment = 0;
         session = new CancellationTokenSource();
         strip ??= new Strip();
+        strip.SetDirection(direction ?? TextDirection.Read("native.captionDirection"));
         translator = new CaptionTranslator((pair, text, token, ahead) => pair.Translate(text, token, ahead), strip.Render);
         strip.SetManual(false);
         strip.Present(label);
@@ -145,29 +152,61 @@ internal static class LiveTranslation
     private static void OnSettingsChanged(JsonObject patch)
     {
         if (patch.ContainsKey("flowword.onlineTranslation.v1") && !App.Settings.Flag("flowword.onlineTranslation.v1"))
+        {
             Stop();
+            return;
+        }
+        if (patch.ContainsKey("native.captionDirection") && strip is not null)
+        {
+            var value = TextDirection.Read("native.captionDirection");
+            if (strip.Direction == value) return;
+            strip.SetDirection(value);
+            NewDirection();
+        }
     }
 
-    private static void AcceptSpeech(string text)
+    private static TextDirection CurrentDirection()
     {
-        if (!Active || !speech || string.IsNullOrWhiteSpace(text) || text == last) return;
-        last = text;
-        var partial = !".!?。！？".Contains(text[^1]);
-        translator?.Show(text, strip!.Direction, partial: partial);
+        var choice = strip!.Direction;
+        return speech && choice.Source == TextDirection.Auto && detectedSpeech != TextDirection.Auto
+            ? choice with { Source = detectedSpeech } : choice;
+    }
+
+    private static void AcceptLocalSpeech(SpeechLine line)
+    {
+        if (!Active || !speech || string.IsNullOrWhiteSpace(line.Text)) return;
+        if (utterance != line.Id)
+        {
+            utterance = line.Id;
+            last = "";
+        }
+        detectedSpeech = TextDirection.Checked(line.Language);
+        if (last == line.Text && !line.Final) return;
+        last = line.Text;
+        var pair = CurrentDirection().Resolve(last);
+        if (pair.Source == pair.Target || (!App.Settings.Flag("flowword.onlineTranslation.v1") &&
+            !(pair.ChineseSource && pair.ChineseTarget)))
+        {
+            translator!.Reset();
+            strip!.Render(last, "", pair.Source == pair.Target ? "原文和译文语言相同" : "本机听写 · 可在设置中开启联网翻译");
+            return;
+        }
+        translator!.Show(last, pair, partial: !line.Final);
     }
 
     private static void NewDirection()
     {
         if (!Active) return;
         translator!.Reset();
-        translator.Show(last, strip!.Direction, future);
-    }
-
-    public static void SpeechEnded()
-    {
-        if (!speech || !Active) return;
-        Stop();
-        App.Shell?.Notice("系统实时字幕已关闭。按 Win + Ctrl + L 完成语言包设置后可重新开始。", true);
+        if (speech && LiveCaptionMode.ChangeSource(strip!.Direction.Source))
+        {
+            last = "";
+            detectedSpeech = TextDirection.Auto;
+            utterance = -1;
+            strip.Render("", "", "正在切换识别语言…");
+            return;
+        }
+        if (last.Length > 0 || !speech) translator.Show(last, CurrentDirection(), future);
     }
 
     public static void Stop()
@@ -181,7 +220,8 @@ internal static class LiveTranslation
         translator?.Dispose();
         translator = null;
         run.Dispose();
-        if (speech && LiveCaptionMode.Relaying) LiveCaptionMode.Detach();
+        if (speech && LiveCaptionMode.Relaying) LiveCaptionMode.Stop(keepAutoWatcher: true);
+        detectedSpeech = TextDirection.Auto; utterance = -1;
         strip?.Clear();
         manual.Reset();
         last = "";
@@ -197,7 +237,7 @@ internal static class LiveTranslation
         switch (command["action"]?.ToString())
         {
             case "voice": Stop(); Begin(true, "电脑声音"); break;
-            case "line": AcceptSpeech(CaptionTranslator.LastSpeech(command["text"]?.ToString() ?? "")); break;
+            case "line": AcceptLocalSpeech(new SpeechLine(CaptionTranslator.LastSpeech(command["text"]?.ToString() ?? ""), "auto", true, 0, 0, 0)); break;
             case "timeline":
                 Stop(); Begin(false, "字幕文件");
                 cues = SubtitleFiles.ParseSrt(command["srt"]!.ToString()).ToArray();
@@ -213,6 +253,7 @@ internal static class LiveTranslation
         state["reused"] = translator?.Reused;
         state["cancelled"] = translator?.Cancelled;
         state["dispatchMs"] = timer.Elapsed.TotalMilliseconds;
+        state["speech"] = TestHooks.SpeechStats();
         return state;
     }
 
@@ -236,6 +277,7 @@ internal static class LiveTranslation
         private string caption = "";
         private CancellationTokenSource? saving;
         public TextDirection Direction => direction.Value;
+        public void SetDirection(TextDirection value) => direction.Set(value);
 
         public Strip() : base("FloWord 实时翻译字幕", false, true)
         {
@@ -355,7 +397,7 @@ internal static class LiveTranslation
             var height = Math.Min(area.Height, (int)((timing.Visibility == Visibility.Visible ? 183 : 144) * scale));
             var x = Math.Clamp(lastPosition?.X ?? area.Left + (area.Width - width) / 2, area.Left, area.Right - width);
             var y = Math.Clamp(lastPosition?.Y ?? area.Bottom - height - (int)(24 * scale), area.Top, area.Bottom - height);
-            Render("", "", speech ? "等待电脑声音 · 首次使用请先完成系统字幕语言设置" : "等待字幕");
+            Render("", "", speech ? "正在载入本地语音模型…" : "等待字幕");
             ShowAt(new RectInt32(x, y, width, height));
             ApplyOpacity(false);
             idle.Start();
@@ -366,7 +408,7 @@ internal static class LiveTranslation
             status.Text = caption;
             source.Text = text;
             translated.Text = result.Length > 0 ? result : hint;
-            direction.Preview(text);
+            direction.Preview(text, speech ? detectedSpeech : TextDirection.Auto);
             ToolTipService.SetToolTip(translated, null);
             if (hint.Length > 0 && result.Length > 0) ToolTipService.SetToolTip(translated, hint);
         }

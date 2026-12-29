@@ -53,9 +53,10 @@ internal sealed class DirectionPicker
         updating = false;
     }
 
-    public void Preview(string text)
+    public void Preview(string text, string detected = TextDirection.Auto)
     {
-        var pair = Value.Resolve(text);
+        var selected = Value.Source == TextDirection.Auto && detected != TextDirection.Auto ? Value with { Source = detected } : Value;
+        var pair = selected.Resolve(text);
         ((ComboBoxItem)source.Items[0]).Content = string.IsNullOrWhiteSpace(text) ? "自动识别" : "自动 · " + TextDirection.Name(pair.Source);
         ((ComboBoxItem)target.Items[0]).Content = "自动 · " + TextDirection.Name(pair.Target);
     }

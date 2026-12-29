@@ -119,7 +119,7 @@ internal static class FeatureOptions
             Ui.SettingRow("\uE7A8", "没有视频时点悬浮球", "有视频时控制播放或翻译字幕；当前窗口没有视频时按此处设定处理", noVideo),
             Ui.SettingRow("\uE774", "1. 连接浏览器扩展", "默认开启、自动连接：Edge / Chrome 视频直接交给 FloWord 扩展读取整句与重读本句", SubtitleBridgeToggle()),
             Ui.SettingRow("\uE8E5", "2. 本地视频读字幕文件", "优先读同目录 .srt / .vtt / .ass 与 MKV / MP4 内嵌文字轨道，复用扩展组句规则", SubtitleFlagToggle("localFiles", true, "本地视频读字幕文件")),
-            Ui.SettingRow("\uE90A", "3. 悬浮球自动听写（后台实时辅助字幕）", "默认关闭。开启后有媒体播放时在后台运行 Windows 实时辅助字幕（移出屏幕），无字幕视频也能整句捕获", SubtitleAutoLiveToggle()),
+            Ui.SettingRow("\uE90A", "3. 悬浮球自动听写", "默认关闭。开启后，播放媒体时会在本机识别默认输出设备的声音，便于暂停查词。后台听写不发送翻译请求", SubtitleAutoLiveToggle()),
         };
 
         if (!full) return rows;
@@ -145,7 +145,7 @@ internal static class FeatureOptions
         BindSetting(regionNote, "native.subtitleRegions", RefreshRegion);
         var clearRegions = Ui.Button("恢复自动识别", "\uE72C", async () => { await SubtitleController.ClearRegions(); RefreshRegion(); App.Shell?.Notice("已清除保存的字幕位置", false); });
         rows.Add(Ui.SettingRow("\uE8B3", "画面识别字幕位置", "仅在烧录字幕或无字幕数据兜底时使用，可在字幕卡里框一次按程序记住", Ui.Row(10, regionNote, clearRegions)));
-        rows.Add(Ui.SettingRow("\uE90A", "听写模式（显示字幕条）", "使用 Windows 实时辅助字幕，首次使用请在系统中下载英文语音包", Ui.Button("开启 / 关闭", null, () => _ = LiveCaptionMode.Toggle())));
+        rows.Add(Ui.SettingRow("\uE90A", "听写模式（显示字幕条）", "仅在本机识别电脑播放的声音。可在视频字幕页安装 Whisper 模型和选择语言", Ui.Button("开启 / 关闭", null, () => _ = LiveCaptionMode.Toggle())));
         return rows;
     }
 
@@ -390,7 +390,7 @@ internal static class FeatureOptions
         => BoundToggle("native.subtitle", () => LiveCaptionMode.AutoBackground, async on =>
         {
             var options = (App.Settings.Get("native.subtitle") as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject();
-            options["autoLiveCaptions"] = on;
+            options["autoLocalSpeech"] = on;
             await App.Settings.Set("native.subtitle", options);
             LiveCaptionMode.SyncAutoBackground();
         }, "悬浮球自动听写");

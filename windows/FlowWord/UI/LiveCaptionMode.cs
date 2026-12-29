@@ -1,295 +1,254 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FlowWord.Core;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
 
 namespace FlowWord.UI;
 
-// LiveCaptionMode 读取 Windows 在本机生成的实时辅助字幕：
-// - 支持显式「听写模式」（显示可拖动/穿透的底部字幕条）和「悬浮球自动听写」后台模式（检测到媒体播放时在后台运行并移出屏幕）
-// - 为每一句定稿字幕和正在说的当前句记录媒体时间范围，供悬浮球直接整句捕获与「重读本句」
+// 一个设备只有一个本地听写会话。独立听写、悬浮翻译和后台取句共用引擎，不再读取系统字幕窗口。
 internal static class LiveCaptionMode
 {
     public sealed record Entry(string Text, double? Start, double? End, DateTimeOffset CapturedAt);
 
-    private const string ClassName = "LiveCaptionsDesktopWindow";
     private static CancellationTokenSource? running, autoWatcher;
     private static CaptionStrip? strip;
-    private static IntPtr window;
-    private static Win32.RECT? original;
-    private static bool opened, hitThrough, showStrip;
+    private static bool hitThrough, showStrip;
     private static readonly List<Entry> history = new();
-    private static string[] visible = [];
-    private static string activePartial = "";
-    private static double? partialStart;
-    private static DateTimeOffset partialUpdatedAt;
-
-    private static Action<string>? relay;
-    internal static bool Relaying => relay is not null;
-
-    // 只有用户手动开始时才连接翻译。原先的本机听写和后台模式不会自行发送字幕。
-    internal static void Attach(Action<string> accept)
-    {
-        relay = accept;
-        strip?.Hide();
-        if (!Active) _ = StartAsync(backgroundOnly: true);
-    }
-
-    internal static void Detach()
-    {
-        relay = null;
-        if (Active && !showStrip && !AutoBackground) Stop(keepAutoWatcher: true);
-        else if (Active && showStrip) strip?.SetText(history.LastOrDefault()?.Text ?? "等待语音…");
-    }
+    private static Entry? partial;
+    private static Action<SpeechLine>? relay;
+    private static Action<string>? notify;
+    private static string language = TextDirection.Auto;
 
     public static bool Active => running is not null;
-    public static bool ManualActive => running is not null && showStrip;
+    public static bool ManualActive => Active && showStrip;
     public static bool ClickThrough => hitThrough;
-    public static bool AutoBackground => (App.Settings.Get("native.subtitle") as JsonObject)?["autoLiveCaptions"]?.GetValue<bool>() == true;
+    internal static bool Relaying => relay is not null;
+    public static event Action? Changed;
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string className, string? name);
-    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    // 旧的系统字幕开关不授权本地回环采集。后台功能独立选择，默认关闭，绝不自动连接翻译服务。
+    public static bool AutoBackground => (App.Settings.Get("native.subtitle") as JsonObject)?["autoLocalSpeech"]?.GetValue<bool>() == true;
 
-    // SyncAutoBackground 按设置启动或停止「悬浮球自动听写」后台监听（默认关闭）
     public static void SyncAutoBackground()
     {
-        if (!AutoBackground || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+        if (!AutoBackground || TestHooks.Enabled)
         {
-            var old = autoWatcher; autoWatcher = null; old?.Cancel(); old?.Dispose();
+            var old = autoWatcher;
+            autoWatcher = null;
+            old?.Cancel();
             if (Active && !showStrip && !Relaying) Stop(keepAutoWatcher: true);
             return;
         }
         if (autoWatcher is not null) return;
-        var cts = autoWatcher = new CancellationTokenSource();
+        autoWatcher = new CancellationTokenSource();
+        _ = WatchMedia(autoWatcher);
+    }
+
+    private static async Task WatchMedia(CancellationTokenSource watch)
+    {
+        var idle = 0;
+        try
+        {
+            while (!watch.IsCancellationRequested)
+            {
+                await Task.Delay(1500, watch.Token);
+                if (Relaying || ManualActive || LiveTranslation.Active || !SpeechModel.Present) continue;
+                var playing = await MediaControl.AnyPlayingAsync();
+                if (watch != autoWatcher || Relaying || ManualActive || LiveTranslation.Active) continue;
+                if (playing)
+                {
+                    idle = 0;
+                    if (!Active) StartLocal(TextDirection.Read("native.captionDirection").Source);
+                }
+                else if (Active && ++idle >= 4) Stop(keepAutoWatcher: true);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { App.Log(error); }
+        finally
+        {
+            if (watch == autoWatcher) autoWatcher = null;
+            watch.Dispose();
+        }
+    }
+
+    internal static void Attach(string source, Action<SpeechLine> accept, Action<string> status)
+    {
+        showStrip = false;
+        strip?.Hide();
+        relay = accept;
+        notify = status;
+        StartLocal(source);
+    }
+
+    internal static bool ChangeSource(string source)
+    {
+        if (!Relaying || source == language) return false;
+        StartLocal(source);
+        return true;
+    }
+
+    public static Task Toggle()
+    {
+        if (ManualActive) { Stop(keepAutoWatcher: true); return Task.CompletedTask; }
+        if (!SpeechModel.Present)
+        {
+            App.Shell?.Open("video");
+            App.Shell?.Notice("请先在视频字幕页安装本地语音模型。", true);
+            return Task.CompletedTask;
+        }
+        if (LiveTranslation.Active) LiveTranslation.Stop();
+        showStrip = true;
+        strip ??= new CaptionStrip();
+        strip.SetText("正在载入本地语音模型…");
+        strip.SetClickThrough(hitThrough);
+        StartLocal(TextDirection.Read("native.captionDirection").Source);
+        return Task.CompletedTask;
+    }
+
+    private static void FollowPreference(JsonObject patch)
+    {
+        if (!Active || Relaying || !patch.ContainsKey("native.captionDirection")) return;
+        var source = TextDirection.Read("native.captionDirection").Source;
+        if (source == language) return;
+        if (showStrip) strip?.SetText("正在切换识别语言…");
+        StartLocal(source);
+    }
+
+    private static void StartLocal(string source)
+    {
+        var ui = DispatcherQueue.GetForCurrentThread();
+        running?.Cancel();
+        var run = running = new CancellationTokenSource();
+        language = source;
+        history.Clear();
+        partial = null;
+        App.Settings.Changed -= FollowPreference;
+        if (!Relaying) App.Settings.Changed += FollowPreference;
+        TestHooks.ResetSpeechStats();
+        Changed?.Invoke();
+
+        void OnUi(Action action) => ui.TryEnqueue(() =>
+        {
+            if (running == run && !run.IsCancellationRequested) action();
+        });
         _ = Task.Run(async () =>
         {
-            while (!cts.IsCancellationRequested)
+            string? failure = null;
+            try
             {
-                try
-                {
-                    await Task.Delay(1500, cts.Token);
-                    if (cts.IsCancellationRequested || !AutoBackground) break;
-                    if (!Active && await MediaControl.AnyPlayingAsync())
+                await LocalSpeech.Listen(source,
+                    line => OnUi(() => _ = Received(run, line)),
+                    message => OnUi(() =>
                     {
-                        App.Shell?.DispatcherQueue.TryEnqueue(() =>
+                        notify?.Invoke(message);
+                        if (showStrip) strip?.SetText(message);
+                    }),
+                    TestHooks.Enabled ? TestHooks.FeedSpeech : PlaybackAudio.Read, run.Token);
+            }
+            catch (OperationCanceledException) when (run.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                failure = error switch
+                {
+                    InvalidDataException or FileNotFoundException or DirectoryNotFoundException => "本地语音模型缺失或损坏，请在视频字幕页重新安装。",
+                    NotSupportedException => "当前音频格式不受支持，请将播放设备切换至 44.1 或 48 kHz。",
+                    _ when error.GetBaseException() is DllNotFoundException or BadImageFormatException => "无法加载本地识别组件，请确认已完整解压 x64 程序。",
+                    _ => "无法启动本地听写，请检查默认播放设备和语音模型。",
+                };
+                // 不在日志里记录音频、识别文字或设备名称。
+                App.Trace("local speech failed: " + error.GetType().Name);
+            }
+            finally
+            {
+                ui.TryEnqueue(() =>
+                {
+                    if (running == run)
+                    {
+                        var background = !showStrip && !Relaying;
+                        Stop(keepAutoWatcher: !background);
+                        if (failure is not null)
                         {
-                            if (!Active && AutoBackground) _ = StartAsync(backgroundOnly: true);
-                        });
+                            TestHooks.NoteSpeechFailure(failure);
+                            App.Shell?.Notice(failure, true);
+                            if (!TestHooks.Enabled) App.Host.Balloon("本地听写", failure);
+                        }
                     }
-                }
-                catch (OperationCanceledException) { break; }
-                catch (Exception error) { App.Log(error); }
+                    run.Dispose();
+                });
             }
         });
     }
 
-    public static async Task Toggle()
+    private static async Task Received(CancellationTokenSource run, SpeechLine line)
     {
-        if (Relaying) LiveTranslation.Stop();
-        if (ManualActive)
-        {
-            if (AutoBackground) { showStrip = false; strip?.Hide(); }
-            else Stop(keepAutoWatcher: true);
-            return;
-        }
-        if (Active)
-        {
-            showStrip = true;
-            strip ??= new CaptionStrip();
-            strip.SetText(history.Count > 0 ? string.Join('\n', history.TakeLast(2).Select(item => item.Text)) : "等待英文语音…");
-            strip.SetClickThrough(hitThrough);
-            return;
-        }
-        await StartAsync(backgroundOnly: false);
+        var stamp = DateTimeOffset.UtcNow;
+        TestHooks.NoteSpeech(line);
+        relay?.Invoke(line);
+        if (showStrip) strip?.SetText(line.Text);
+        // 按原句进入悬浮球时仍能重读。识别不会等待播放器进度。
+        var end = TestHooks.Enabled ? null : await MediaControl.ActivePositionAsync();
+        if (running != run || run.IsCancellationRequested) return;
+        var adjusted = end.HasValue ? Math.Max(0, end.Value - line.InferenceMs / 1000d) : (double?)null;
+        Remember(line.Text, adjusted, line.AudioMs / 1000d, line.Final, stamp);
     }
 
-    public static async Task StartAsync(bool backgroundOnly)
+    private static void Remember(string text, double? end, double duration, bool final, DateTimeOffset stamp)
     {
-        if (Active) return;
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
-        {
-            if (!backgroundOnly) App.Host.Balloon("听写模式", "需要 Windows 11 22H2 或更新版本。");
-            return;
-        }
-        showStrip = !backgroundOnly;
-        var run = running = new CancellationTokenSource();
-        history.Clear(); visible = []; activePartial = ""; partialStart = null;
-        try
-        {
-            window = FindWindow(ClassName, null);
-            if (window == IntPtr.Zero)
-            {
-                using var launch = Process.Start(new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "LiveCaptions.exe")) { UseShellExecute = true });
-                opened = true;
-                for (var attempt = 0; attempt < 25 && window == IntPtr.Zero; attempt++)
-                {
-                    await Task.Delay(300, run.Token);
-                    window = FindWindow(ClassName, null);
-                }
-            }
-            if (window == IntPtr.Zero) { if (!backgroundOnly) Help(); return; }
-            var activeWindow = window;
-            if (showStrip)
-            {
-                strip ??= new CaptionStrip();
-                strip.SetText("等待英文语音…"); strip.SetClickThrough(hitThrough);
-            }
-            var missingSince = Environment.TickCount64;
-            var warned = false;
-            // 已经打开的系统字幕可能含有开始翻译之前的内容。先记住基线，避免发送旧原文。
-            var prior = "";
-            if (Relaying && !opened)
-            {
-                prior = Regex.Replace(await Uia.NamedText(activeWindow, "CaptionsTextBlock") ?? "", @"\s+", " ").Trim();
-            }
-            while (!run.IsCancellationRequested && Win32.IsWindow(activeWindow))
-            {
-                var raw = await Uia.NamedText(activeWindow, "CaptionsTextBlock");
-                if (run.IsCancellationRequested) break;
-                if (!string.IsNullOrWhiteSpace(raw) && (Relaying || SubtitleLocator.MatchesLanguage(raw)))
-                {
-                    if (!original.HasValue && Win32.GetWindowRect(activeWindow, out var bounds))
-                    {
-                        const int virtualHeight = 79, virtualTop = 77;
-                        var offscreen = GetSystemMetrics(virtualTop) + GetSystemMetrics(virtualHeight) + 64;
-                        if (Win32.SetWindowPos(activeWindow, IntPtr.Zero, bounds.Left, offscreen, 0, 0, Win32.SWP_NOSIZE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE)) original = bounds;
-                        if (showStrip && !Relaying) strip?.SetText("等待第一句完整字幕…");
-                    }
-                    var normalized = Regex.Replace(raw, @"\s+", " ").Trim();
-                    if (normalized != prior) relay?.Invoke(CaptionTranslator.LastSpeech(raw));
-                    var mediaPos = await MediaControl.ActivePositionAsync();
-                    if (run.IsCancellationRequested) break;
-                    IngestRaw(raw, prior, mediaPos);
-                    prior = normalized;
-                    if (showStrip && !Relaying && history.Count > 0) strip?.SetText(string.Join('\n', history.TakeLast(2).Select(item => item.Text)));
-                    missingSince = Environment.TickCount64;
-                    warned = false;
-                }
-                else if (!warned && (!backgroundOnly || Relaying) && Environment.TickCount64 - missingSince > 20_000)
-                {
-                    warned = true; Help();
-                    if (showStrip && !Relaying && history.Count == 0) strip?.SetText("请在 Windows 实时辅助字幕中启用对应语音包");
-                }
-                await Task.Delay(Relaying ? 130 : 300, run.Token);
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error) { App.Log(error); if (!backgroundOnly) Help(); }
-        finally { if (running == run) Stop(keepAutoWatcher: true); run.Dispose(); }
+        if (partial?.CapturedAt > stamp || history.LastOrDefault()?.CapturedAt > stamp) return;
+        var entry = new Entry(text, end is { } pos ? Math.Max(0, pos - duration) : null, end, stamp);
+        if (!final) { partial = entry; return; }
+        partial = null;
+        history.Add(entry);
+        if (history.Count > 32) history.RemoveAt(0);
     }
 
-    // IngestRaw 解析实时字幕文本：记录已定稿句子及当前正在说句子的起止媒体时间
-    internal static void IngestRaw(string raw, string priorNormalized, double? mediaPos)
-    {
-        var normalized = Regex.Replace(raw, @"\s+", " ").Trim();
-        var lines = Finalized(raw);
-        var trailing = TrailingPartial(normalized, lines);
-        if (lines.Length > 0 && normalized.EndsWith(lines[^1], StringComparison.OrdinalIgnoreCase) && priorNormalized != normalized)
-        {
-            trailing = lines[^1];
-            lines = lines[..^1];
-        }
-
-        var overlap = Math.Min(visible.Length, lines.Length);
-        while (overlap > 0 && !visible.TakeLast(overlap).SequenceEqual(lines.Take(overlap), StringComparer.OrdinalIgnoreCase)) overlap--;
-        var now = DateTimeOffset.UtcNow;
-        foreach (var line in lines.Skip(overlap))
-        {
-            if (history.Count > 0 && SubtitleLocator.SameLine(history[^1].Text, line)) continue;
-            var estimate = Math.Clamp(line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length * 0.35, 1.2, 16.0);
-            var end = mediaPos;
-            double? start = partialStart is { } ps && (end is null || ps <= end)
-                ? ps
-                : end is { } e ? Math.Max(0, e - estimate) : null;
-            history.Add(new Entry(line, start, end, now));
-            while (history.Count > 32) history.RemoveAt(0);
-            partialStart = null;
-        }
-        if (lines.Length > 0) visible = lines;
-
-        if (!string.IsNullOrWhiteSpace(trailing) && SubtitleLocator.MatchesLanguage(trailing))
-        {
-            if (string.IsNullOrEmpty(activePartial) || !trailing.StartsWith(activePartial[..Math.Min(activePartial.Length, 12)], StringComparison.OrdinalIgnoreCase))
-                partialStart = mediaPos;
-            activePartial = trailing;
-            partialUpdatedAt = now;
-        }
-        else
-        {
-            activePartial = "";
-            partialStart = null;
-        }
-    }
-
-    private static string TrailingPartial(string normalized, string[] finalized)
-    {
-        if (finalized.Length == 0) return normalized;
-        var last = finalized[^1];
-        var idx = normalized.LastIndexOf(last, StringComparison.OrdinalIgnoreCase);
-        return idx >= 0 ? normalized[(idx + last.Length)..].Trim() : "";
-    }
-
-    internal static string[] Finalized(string text)
-    {
-        var plain = Regex.Replace(text, @"\s+", " ").Trim();
-        return Regex.Matches(plain, "[^.!?]+[.!?]+[\"'”’)]*(?=\\s|$)").Select(match => match.Value.Trim())
-            .Where(line => line.Length <= 1500 && Uia.SelectionEnglish(line) is not null).ToArray();
-    }
-
-    // TrySnapshot 为悬浮球获取当前正在说或刚刚定稿的整句列表及其媒体时间范围
     public static (List<Entry> Entries, int ActiveIndex)? TrySnapshot(double? clickMediaTime, bool requireFresh)
     {
-        if (!Active && history.Count == 0 && string.IsNullOrEmpty(activePartial)) return null;
         var now = DateTimeOffset.UtcNow;
         var list = history.ToList();
-        if (!string.IsNullOrWhiteSpace(activePartial)
-            && SubtitleLocator.MatchesLanguage(activePartial)
-            && activePartial.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2
-            && (now - partialUpdatedAt).TotalSeconds <= 10
-            && (list.Count == 0 || !SubtitleLocator.SameLine(list[^1].Text, activePartial)))
-        {
-            var estimate = Math.Clamp(activePartial.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length * 0.35, 1.2, 14.0);
-            var end = clickMediaTime;
-            var start = partialStart ?? (end is { } e ? Math.Max(0, e - estimate) : (double?)null);
-            list.Add(new Entry(activePartial, start, end, partialUpdatedAt));
-        }
-        if (list.Count == 0) return null;
-        if (requireFresh && (now - list[^1].CapturedAt).TotalSeconds > 20) return null;
+        if (partial is { } latest && (now - latest.CapturedAt).TotalSeconds <= 10)
+            list.Add(latest.End is null && clickMediaTime is { } pos ? latest with { End = pos } : latest);
+        if (list.Count == 0 || requireFresh && (now - list[^1].CapturedAt).TotalSeconds > 20) return null;
         return (list, list.Count - 1);
     }
 
-    // TestSeed 供自动化测试注入带时间戳的实时字幕缓存
-    internal static void TestSeed(IEnumerable<Entry> entries)
-    {
-        history.Clear();
-        history.AddRange(entries);
-        activePartial = "";
-        partialStart = null;
-    }
+    // 兼容原有按时间取句测试，生产输入由 Whisper 提供分段及时间。
+    internal static string[] Finalized(string text) =>
+        Regex.Matches(text, @"[^.!?。！？]+[.!?。！？]+").Select(match => match.Value.Trim()).ToArray();
 
-    private static void Help() => App.Host.Balloon("听写模式", "按 Win + Ctrl + L 开启 Windows 实时字幕，选择与声音对应的语言并下载语言包。");
+    internal static void TestIngest(string text, double? end)
+    {
+        if (!TestHooks.Enabled) return;
+        history.Clear();
+        partial = null;
+        foreach (var line in Finalized(text)) Remember(line, end, 2, true, DateTimeOffset.UtcNow);
+        var last = CaptionTranslator.LastSpeech(text);
+        if (last.Length > 0 && history.LastOrDefault()?.Text != last) Remember(last, end, 2, false, DateTimeOffset.UtcNow);
+    }
 
     public static void Stop(bool keepAutoWatcher = false)
     {
         if (!keepAutoWatcher)
         {
-            var watcher = autoWatcher; autoWatcher = null; watcher?.Cancel(); watcher?.Dispose();
+            var watcher = autoWatcher;
+            autoWatcher = null;
+            watcher?.Cancel();
         }
-        var run = running; running = null; run?.Cancel();
+        App.Settings.Changed -= FollowPreference;
+        var run = running;
+        running = null;
+        run?.Cancel();
         showStrip = false;
         strip?.Hide();
-        if (window != IntPtr.Zero && Win32.IsWindow(window))
-        {
-            if (opened) PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
-            else if (original is { } bounds) Win32.SetWindowPos(window, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width, bounds.Height, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
-        }
-        window = IntPtr.Zero; original = null; opened = false;
-        if (Relaying) { relay = null; LiveTranslation.SpeechEnded(); }
+        history.Clear(); partial = null;
+        var wasRelaying = Relaying;
+        relay = null; notify = null;
+        if (wasRelaying && LiveTranslation.Active) LiveTranslation.Stop();
+        Changed?.Invoke();
     }
 
     public static void ToggleClickThrough() { hitThrough = !hitThrough; strip?.SetClickThrough(hitThrough); }
@@ -317,6 +276,8 @@ internal static class LiveCaptionMode
             AppWindow.Changed += (_, args) => { if (IsOpen && args.DidPositionChange) last = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height); };
             Content = root;
         }
+
+        protected override void RequestClose() => Stop(keepAutoWatcher: true);
 
         public void SetText(string text)
         {

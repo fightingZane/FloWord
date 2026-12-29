@@ -394,7 +394,7 @@ internal sealed class BallWindow
             (4, hover == "ctrl" ? "悬浮查词（按住 Ctrl）" : "悬浮查词（鼠标停在单词上）", hover != "off"),
             (13, GlobalText.Paused ? "恢复取词" : "暂停取词 1 小时", GlobalText.Paused),
             (5, "框选字幕位置…", false),
-            (14, "听写模式（Windows 实时辅助字幕）", LiveCaptionMode.ManualActive),
+            (14, "本地听写（仅原文）", LiveCaptionMode.ManualActive),
             (0, "", false),
             (6, "打开 FloWord", false), (7, "查词与翻译", false), (8, "单词本", false), (9, "复习", false), (17, "视频字幕", false), (18, "屏幕取词", false),
             (0, "", false),

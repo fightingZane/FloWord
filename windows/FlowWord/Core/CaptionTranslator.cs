@@ -24,7 +24,7 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
 
     public static string LastSpeech(string raw)
     {
-        // Windows 可能一次返回多行历史文字，只保留当前一句，避免不断发送旧段落。
+        // 兼容含多行历史的文本输入，只保留当前一句。
         var clean = Regex.Replace(raw, @"\s+", " ").Trim();
         var line = Regex.Split(clean, @"(?<=[。！？])\s*|(?<=[.!?])\s+").LastOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim() ?? "";
         return line.Length <= 1200 ? line : line[^1200..].TrimStart();
