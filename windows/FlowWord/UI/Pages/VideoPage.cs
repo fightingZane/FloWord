@@ -46,7 +46,9 @@ internal sealed class VideoPage : AppPage
         var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
         var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
         Ui.AutomationName(more, "视频字幕全部选项");
-        root.Children.Add(Ui.Wrap(10, liveToggle, region, more));
+        var corrections = new CaptionCorrections();
+        root.Children.Add(Ui.Wrap(10, liveToggle, region, Ui.Link("字幕纠错", corrections.Toggle), more));
+        root.Children.Add(corrections.Root);
         root.Children.Add(Ui.Stack(8, Ui.Strong("最近字幕", 16), recent));
         var rows = FeatureOptions.VideoRows(full: false);
         root.Children.Add(rows[0]);

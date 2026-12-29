@@ -187,6 +187,8 @@ internal static class LiveCaptionMode
     {
         var stamp = DateTimeOffset.UtcNow;
         TestHooks.NoteSpeech(line);
+        var replacements = new SpeechCorrections(App.Settings.Get(SpeechCorrections.Key));
+        line = line with { Text = replacements.Apply(line.Text) };
         relay?.Invoke(line);
         if (showStrip) strip?.SetText(line.Text);
         // 按原句进入悬浮球时仍能重读。识别不会等待播放器进度。
