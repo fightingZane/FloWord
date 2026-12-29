@@ -23,7 +23,7 @@
 ## Windows 源码版
 
 - **查词与翻译**　中外双向翻译，支持交换语言。查词历史可按原文或译文搜索。
-- **[悬浮双语字幕](website/assets/live.png)**　电脑声音在本机转成文字，再翻译。也可以加载字幕文件，拖动字幕条、调节不透明度。
+- **[悬浮双语字幕](website/assets/live.png)**　[Whisper](windows/README.md) 在本机识别电脑声音，同一条字幕中选择原文与译文语言。也可加载字幕文件、拖动字幕条、调节不透明度。
 - **[PDF 对照阅读](website/assets/pdf.jpg)**　左边看原页，右边点段落翻译。全文翻译前先确认，可另存译文 PDF。
 
 体验以上功能和点词浮层，请[从源码构建](windows/README.md)。公开下载包的功能以 [Releases](https://github.com/fightingZane/FloWord/releases) 为准。
