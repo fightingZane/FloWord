@@ -18,51 +18,45 @@ internal sealed class ScreenTextPage : AppPage
     {
         NavigationCacheMode = NavigationCacheMode.Enabled;
 
-        root.Children.Add(Ui.Stack(4,
-            Ui.Title("屏幕取词"),
-            Ui.Body2("在任何程序里框选屏幕、划选英文、鼠标悬停查词，或翻译剪贴板里的文字与截图。")));
-
-        var actions = new WrapPanel { LineSpacing = 8 };
-        foreach (var el in new FrameworkElement[]
+        root.Children.Add(Ui.WithAction(Ui.Title("屏幕取词"), Theme.Picker()));
+        var start = Ui.Button("开始框选翻译", "\uE7A8", () => _ = App.Capture.Start(hideMain: true), accent: true);
+        start.Padding = new Thickness(18, 11, 18, 11);
+        var key = new Button
         {
-            Ui.Button("开始框选翻译", "\uE7A8", () => _ = App.Capture.Start(hideMain: true), accent: true),
-            Ui.Button("翻译剪贴板", "\uE8C8", () => _ = ClipboardTools.Translate()),
-            Ui.Button("静默识别", "\uE8A4", () => _ = ClipboardTools.Recognize()),
-            Ui.Button("预览悬浮查词", "\uE8E7", () => { Win32.GetCursorPos(out var point); GlobalText.TestHover("resilient", new Win32.RECT { Left = point.X, Right = point.X + 12, Top = point.Y, Bottom = point.Y + 12 }); }),
-        })
+            Content = Ui.HotkeyBadge("capture"), Background = Ui.Subtle, BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 5, 6, 5), CornerRadius = new CornerRadius(8),
+        };
+        ToolTipService.SetToolTip(key, "更改框选快捷键");
+        Ui.AutomationName(key, "修改快捷键：框选翻译");
+        key.Click += (_, _) => App.Shell?.Open("settings", "hotkeys");
+        var title = Ui.Text("圈一句，点词就懂", 23, Microsoft.UI.Text.FontWeights.SemiBold);
+        var hero = Ui.Stack(10, title, Ui.Body2("在任意窗口框住文字，点原文中的词就能查看用法。"), Ui.Wrap(6, start, key));
+        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(hero, 254), 22));
+        var clip = Ui.Button("翻译剪贴板", "\uE8C8", () => _ = ClipboardTools.Translate());
+        var copy = Ui.Button("静默识别", "\uE8A4", () => _ = ClipboardTools.Recognize());
+        ToolTipService.SetToolTip(copy, "仅提取文字并复制");
+        var hover = Ui.Link("预览悬浮查词", () =>
         {
-            el.Margin = new Thickness(0, 0, 8, 0);
-            actions.Children.Add(el);
-        }
-        root.Children.Add(actions);
+            Win32.GetCursorPos(out var point);
+            GlobalText.TestHover("resilient", new Win32.RECT { Left = point.X, Right = point.X + 12, Top = point.Y, Bottom = point.Y + 12 });
+        });
+        root.Children.Add(Ui.Wrap(10, clip, copy, hover));
+        root.Children.Add(new SenseChallenge().Element());
 
-        var shortcuts = new WrapPanel { LineSpacing = 8 };
-        foreach (var el in new FrameworkElement[]
-        {
-            FeatureOptions.ShortcutLink("capture", "框选翻译"),
-            FeatureOptions.ShortcutLink("translate-clipboard", "翻译剪贴板"),
-            FeatureOptions.ShortcutLink("silent-ocr", "静默识别"),
-        })
-        {
-            el.Margin = new Thickness(0, 0, 8, 0);
-            shortcuts.Children.Add(el);
-        }
-        root.Children.Add(shortcuts);
-
-        root.Children.Add(Ui.Card(Ui.Stack(10, Ui.Strong("当前状态", 15), statusCard), 16));
-
-        var switches = Ui.Stack(8);
-        foreach (var row in FeatureOptions.ScreenTextRows(full: false)) switches.Children.Add(row);
-        switches.Children.Add(AskSettings.PageRow());
-        root.Children.Add(Ui.Stack(8, Ui.Subtitle("常用选项"), switches));
-
-        root.Children.Add(FeatureOptions.DisabledAppsCard());
-
-        var more = Ui.Link("全部选项 →", () => App.Shell?.Open("settings", "features:screen"));
+        var rows = FeatureOptions.ScreenTextRows(full: false);
+        var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:screen"));
         Ui.AutomationName(more, "屏幕取词全部选项");
-        root.Children.Add(more);
-
-        Content = Ui.PageScroll(root);
+        root.Children.Add(Ui.WithAction(Ui.Strong("取词偏好", 16), more));
+        root.Children.Add(rows[0]);
+        var switches = Ui.Stack(8);
+        foreach (var row in rows.Skip(1)) switches.Children.Add(row);
+        switches.Children.Add(AskSettings.PageRow());
+        switches.Children.Add(FeatureOptions.DisabledAppsCard());
+        root.Children.Add(Ui.Fold("悬浮查词与自动翻译", switches));
+        var shortcuts = Ui.Wrap(6, FeatureOptions.ShortcutLink("translate-clipboard", "翻译剪贴板"),
+            FeatureOptions.ShortcutLink("silent-ocr", "静默识别"));
+        root.Children.Add(Ui.Fold("识别状态与快捷键", Ui.Stack(10, shortcuts, statusCard)));
+        Content = Ui.PageScroll(root, 880);
 
         settingsHandler = patch =>
         {

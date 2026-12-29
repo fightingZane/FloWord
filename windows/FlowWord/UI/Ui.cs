@@ -21,6 +21,7 @@ internal static class Ui
 
     public static object Resource(string key)
     {
+        if (Theme.BrushFor(key) is { } tinted) return tinted;
         var app = Application.Current;
         var dark = Theme.EffectiveDark;
         if (dark != (app.RequestedTheme == ApplicationTheme.Dark) && Palette.TryGetValue(key, out var pair))
@@ -85,7 +86,16 @@ internal static class Ui
         if (glyph is not null) content.Children.Add(Icon(glyph, 16));
         if (text.Length > 0) content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button { Content = content };
-        if (accent) button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+        if (accent)
+        {
+            button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
+            if (Theme.Active is { } look)
+            {
+                button.Background = Theme.Paint(look.Accent);
+                button.Foreground = Theme.Paint(look.Dark ? "#0D1824" : "#FFFFFF");
+                button.CornerRadius = new CornerRadius(9);
+            }
+        }
         if (click is not null) button.Click += (_, _) => click();
         if (tooltip is not null) ToolTipService.SetToolTip(button, tooltip);
         AutomationName(button, tooltip ?? text);
@@ -106,10 +116,66 @@ internal static class Ui
     public static void AutomationName(DependencyObject element, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(element, name);
 
     // Card 卡片容器：圆角 8、浅描边，padding 默认 16
-    public static Border Card(UIElement child, double padding = 16) => new() { Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(8), Background = CardFill, BorderBrush = CardStroke, BorderThickness = new Thickness(1) };
+    public static Border Card(UIElement child, double padding = 16) => new() { Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(Theme.Active is null ? 8 : 14), Background = CardFill, BorderBrush = CardStroke, BorderThickness = new Thickness(1) };
 
     public static StackPanel Stack(double spacing = 8, params UIElement[] children) { var panel = new StackPanel { Spacing = spacing }; foreach (var child in children) panel.Children.Add(child); return panel; }
     public static StackPanel Row(double spacing = 8, params UIElement[] children) { var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = spacing }; foreach (var child in children) panel.Children.Add(child); return panel; }
+
+    // FeatureCard 主操作区域用轻量主题色区分层级，其余信息沿用系统卡片
+    public static Border FeatureCard(UIElement child, double padding = 22)
+    {
+        var card = Card(child, padding);
+        card.CornerRadius = new CornerRadius(12);
+        if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) return card;
+        if (Theme.Active is { } look) { card.Background = Theme.FeatureBackground(look); return card; }
+        var dark = Theme.EffectiveDark;
+        card.Background = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(1, 0.65),
+            GradientStops =
+            {
+                new GradientStop { Offset = 0, Color = Hex(dark ? "#23334B" : "#E8F1FF") },
+                new GradientStop { Offset = 1, Color = Hex(dark ? "#1F2D36" : "#F0FAF9") },
+            }
+        };
+        return card;
+    }
+
+    public static Expander Fold(string title, FrameworkElement content)
+    {
+        var fold = new Expander
+        {
+            Header = Ui.Strong(title, 14), Content = content,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        AutomationName(fold, title);
+        return fold;
+    }
+
+    // WithAction 让正文只占剩余宽度，右侧操作在长句和小窗口里也始终可见
+    public static Grid WithAction(FrameworkElement body, FrameworkElement action, double spacing = 10)
+    {
+        var grid = new Grid { ColumnSpacing = spacing };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.VerticalAlignment = action.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(action, 1);
+        grid.Children.Add(body);
+        grid.Children.Add(action);
+        return grid;
+    }
+
+    public static WrapPanel Wrap(double spacing, params FrameworkElement[] items)
+    {
+        var panel = new WrapPanel { LineSpacing = 6 };
+        foreach (var item in items)
+        {
+            item.Margin = new Thickness(0, 0, spacing, 0);
+            panel.Children.Add(item);
+        }
+        return panel;
+    }
 
     // LiftCard 可悬停的卡片：底板与内容分两层，悬停时只把底板微微放大并提亮，文字不参与缩放，始终清晰
     public static Grid LiftCard(UIElement child, double padding = 16) => LiftCard(child, new Thickness(padding));
@@ -127,8 +193,9 @@ internal static class Ui
     {
         var host = new Border { VerticalAlignment = VerticalAlignment.Center };
         void Refresh() => host.Child = KeyBadge(App.Hotkeys.Shortcut(action));
-        Refresh();
-        App.Hotkeys.Changed += () => host.DispatcherQueue?.TryEnqueue(Refresh);
+        void OnChanged() => host.DispatcherQueue?.TryEnqueue(Refresh);
+        host.Loaded += (_, _) => { Refresh(); App.Hotkeys.Changed += OnChanged; };
+        host.Unloaded += (_, _) => App.Hotkeys.Changed -= OnChanged;
         return host;
     }
 

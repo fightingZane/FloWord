@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Numerics;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Xaml.Hosting;
 using System.Runtime.InteropServices.WindowsRuntime;
 using FlowWord.Core;
 using Microsoft.UI;
@@ -30,7 +33,7 @@ internal sealed class CaptureController
     public event Action? Closed;
 
     // Prewarm 启动后先建好隐藏的框选层，按键时不用再创建窗口
-    public void Prewarm() => Ensure();
+    public void Prewarm() { Ensure(); overlay!.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ResultCard.Prewarm); }
 
     [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(overlay))]
     private void Ensure()
@@ -80,17 +83,21 @@ internal sealed class CaptureController
     }
 
     // TestCapture 自动化测试用：截取 x、y、width、height（物理像素）所在屏幕，直接按该矩形完成框选，等结果卡识别完成后返回耗时与识别文字
-    public async Task<System.Text.Json.Nodes.JsonObject> TestCapture(int x, int y, int width, int height, ScreenShot? fixture = null)
+    public async Task<System.Text.Json.Nodes.JsonObject> TestCapture(int x, int y, int width, int height, ScreenShot? fixture = null, bool measureMotion = false, bool pin = false)
     {
         var watch = Stopwatch.StartNew();
         var (bounds, _, scale) = Win32.MonitorAt(new Win32.POINT { X = x + width / 2, Y = y + height / 2 });
         var shot = fixture ?? ScreenCapture.CaptureMonitor(bounds, scale); var grabbed = watch.ElapsedMilliseconds;
         Ensure(); await overlay.Present(shot, false); var shown = watch.ElapsedMilliseconds;
         var geometry = overlay.TestGeometry();
-        var card = await overlay.FinishPhysical(x - bounds.Left, y - bounds.Top, width, height); var handed = watch.ElapsedMilliseconds;
+        using var probe = measureMotion ? new CaptureFrameProbe() : null;
+        var card = await overlay.FinishPhysical(x - bounds.Left, y - bounds.Top, width, height, pin, probe);
+        var handed = watch.ElapsedMilliseconds;
+        var handoff = probe?.Elapsed;
         if (card is null) return new System.Text.Json.Nodes.JsonObject { ["ok"] = false, ["error"] = "结果卡未创建" };
         await Task.WhenAny(card.Ready, Task.Delay(20000)); var recognized = watch.ElapsedMilliseconds;
-        return new System.Text.Json.Nodes.JsonObject { ["ok"] = true, ["grabMs"] = grabbed, ["overlayMs"] = shown, ["cardMs"] = handed, ["ocrMs"] = recognized, ["text"] = card.RecognizedText, ["overlayOpen"] = overlay.IsOpen, ["overlayGeometry"] = geometry, ["cardBounds"] = $"{card.AppWindow.Position.X},{card.AppWindow.Position.Y} {card.AppWindow.Size.Width}x{card.AppWindow.Size.Height}" };
+        if (probe is not null) await Task.Delay(450);
+        return new System.Text.Json.Nodes.JsonObject { ["ok"] = true, ["motion"] = probe?.Result(handoff ?? 0), ["textReadyMs"] = card.TextReadyMs, ["requestStartedMs"] = card.RequestStartedMs, ["grabMs"] = grabbed, ["overlayMs"] = shown, ["cardMs"] = handed, ["ocrMs"] = recognized, ["text"] = card.RecognizedText, ["overlayOpen"] = overlay.IsOpen, ["overlayGeometry"] = geometry, ["cardBounds"] = $"{card.AppWindow.Position.X},{card.AppWindow.Position.Y} {card.AppWindow.Size.Width}x{card.AppWindow.Size.Height}" };
     }
 
     // TestLayout 在指定显示器上用合成像素验证显示几何，无需读取用户桌面
@@ -109,8 +116,28 @@ internal sealed class CaptureController
     }
 }
 
+// 隔离实例记录松手后 UI 线程收到渲染回调的时间。只采样时间，不取屏幕内容，不能代替显示器实际帧率。
+internal sealed class CaptureFrameProbe : IDisposable
+{
+    private readonly Stopwatch watch = Stopwatch.StartNew();
+    private readonly List<double> frames = new();
+    public double Elapsed => Math.Round(watch.Elapsed.TotalMilliseconds, 2);
+    private readonly System.Text.Json.Nodes.JsonObject phases = new();
+    public void Mark(string phase) => phases[phase] = Elapsed;
+    public void Plan(TimeSpan duration) => phases["planned"] = Math.Round(duration.TotalMilliseconds, 2);
+    public CaptureFrameProbe() => CompositionTarget.Rendering += Frame;
+    private void Frame(object? sender, object e) { if (frames.Count < 500) frames.Add(Elapsed); }
+    public void Dispose() => CompositionTarget.Rendering -= Frame;
+    public System.Text.Json.Nodes.JsonObject Result(double handoff) => new()
+    {
+        ["handoffMs"] = handoff, ["phases"] = phases,
+        ["frames"] = new System.Text.Json.Nodes.JsonArray(frames.Select(n => (System.Text.Json.Nodes.JsonNode)n).ToArray()),
+        ["animations"] = Motion.Enabled,
+    };
+}
+
 // CaptureOverlay 是冻结画面上的框选层：拖动框选、松手即识别（可改为 Enter 确认并微调），带放大镜；
-// 确认后选区沿弧线飞到结果卡顶部，再与结果卡窗口交接
+// 松手后选区直接飞入结果卡缩略图，文字识别在飞入期间开始
 internal sealed class CaptureOverlay : Window
 {
     private readonly Grid surface = new() { Background = new SolidColorBrush(Colors.Black) };
@@ -221,7 +248,8 @@ internal sealed class CaptureOverlay : Window
             surface.Measure(size);
             surface.Arrange(new Rect(0, 0, size.Width, size.Height));
             Reset();
-            AppWindow.Show(true); Activate(); Win32.SetForegroundWindow(hwnd);
+            if (MainWindow.NoActivateTest) AppWindow.Show(false);
+            else { AppWindow.Show(true); Activate(); Win32.SetForegroundWindow(hwnd); }
             Ui.Place(AppWindow, bounds);
             if (surface.XamlRoot is { } root)
             {
@@ -230,7 +258,7 @@ internal sealed class CaptureOverlay : Window
             }
             SyncSurface();
             surface.UpdateLayout();
-            canvas.Focus(FocusState.Programmatic);
+            if (!MainWindow.NoActivateTest) canvas.Focus(FocusState.Programmatic);
         }
         catch { Hide(); throw; }
     }
@@ -378,10 +406,11 @@ internal sealed class CaptureOverlay : Window
     }
 
     // FinishPhysical 自动化测试用：按物理像素矩形完成框选
-    public Task<ResultCard?> FinishPhysical(int x, int y, int width, int height) => Finish(new Rect(x / PixelX, y / PixelY, width / PixelX, height / PixelY));
+    public Task<ResultCard?> FinishPhysical(int x, int y, int width, int height, bool pin = false, CaptureFrameProbe? probe = null) =>
+        Finish(new Rect(x / PixelX, y / PixelY, width / PixelX, height / PixelY), pin, probe);
 
     // Finish 确认 rect 选区：裁剪原始像素、立即开始本机识别、播放飞入动画，结束后显示结果卡并收起框选层
-    private async Task<ResultCard?> Finish(Rect rect)
+    private async Task<ResultCard?> Finish(Rect rect, bool pin = false, CaptureFrameProbe? probe = null)
     {
         if (flying || shot is null) return null;
         if (picking is { } pick)
@@ -392,44 +421,100 @@ internal sealed class CaptureOverlay : Window
         }
         flying = true; var screenshot = shot; var scale = screenshot.Scale;
         loupeHost.Visibility = Visibility.Collapsed; hud.Visibility = Visibility.Collapsed; sizeLabel.Visibility = Visibility.Collapsed; frame.Visibility = Visibility.Collapsed; foreach (var handle in handles) handle.Visibility = Visibility.Collapsed;
-        var x = (int)Math.Round(rect.Left * PixelX); var y = (int)Math.Round(rect.Top * PixelY);
-        var (pixels, width, height) = screenshot.Crop(x, y, (int)Math.Round(rect.Right * PixelX) - x, (int)Math.Round(rect.Bottom * PixelY) - y);
-        var layout = CardLayout.Compute(rect, new Size(ViewWidth, ViewHeight));
-        using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8, width, height, BitmapAlphaMode.Premultiplied);
-        var crop = new SoftwareBitmapSource(); await crop.SetBitmapAsync(bitmap);
-        var card = new ResultCard(crop, pixels, width, height, layout, screenshot.Bounds, scale, learningSource);
-        // 飞入：图片放在目标位置，先变换回选区处，再沿弧线回到目标；卡片轮廓同时浮现，暗层淡出
-        var ghost = new Image { Source = crop, Stretch = Stretch.Fill, Width = layout.Image.Width, Height = layout.Image.Height };
-        var silhouette = new Border { Width = layout.Card.Width, Height = layout.Image.Height + 16, CornerRadius = new CornerRadius(8), Background = Ui.Res("SolidBackgroundFillColorBaseBrush"), BorderBrush = Ui.CardStroke, BorderThickness = new Thickness(1), Opacity = 0, RequestedTheme = Theme.Requested };
-        Canvas.SetLeft(silhouette, layout.Card.X); Canvas.SetTop(silhouette, layout.Card.Y);
-        Canvas.SetLeft(ghost, layout.Card.X + layout.Image.X); Canvas.SetTop(ghost, layout.Card.Y + layout.Image.Y);
-        canvas.Children.Add(silhouette); canvas.Children.Add(ghost);
-        var transform = new CompositeTransform(); ghost.RenderTransform = transform; ghost.RenderTransformOrigin = new Point(0, 0);
-        var motion = Motion.Enabled; var duration = TimeSpan.FromMilliseconds(motion ? 420 : 140);
-        double fromX = rect.X - (layout.Card.X + layout.Image.X), fromY = rect.Y - (layout.Card.Y + layout.Image.Y), fromSx = rect.Width / layout.Image.Width, fromSy = rect.Height / layout.Image.Height;
-        var story = new Storyboard();
-        void Animate(DependencyObject target, string property, double from, double middle, double to)
+        Image? ghost = null;
+        Border? destination = null;
+        ResultCard? card = null;
+        SoftwareBitmapSource? crop = null;
+        try
         {
-            var animation = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = false };
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            animation.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = motion ? from : to });
-            if (motion) animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(duration * 0.55), Value = middle, EasingFunction = ease });
-            animation.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(duration), Value = to, EasingFunction = ease });
-            Storyboard.SetTarget(animation, target); Storyboard.SetTargetProperty(animation, property); story.Children.Add(animation);
+            var x = (int)Math.Round(rect.Left * PixelX);
+            var y = (int)Math.Round(rect.Top * PixelY);
+            var (pixels, width, height) = screenshot.Crop(x, y, (int)Math.Round(rect.Right * PixelX) - x, (int)Math.Round(rect.Bottom * PixelY) - y);
+            var layout = CardLayout.Compute(rect, new Size(ViewWidth, ViewHeight));
+            using var bitmap = SoftwareBitmap.CreateCopyFromBuffer(pixels.AsBuffer(), BitmapPixelFormat.Bgra8, width, height, BitmapAlphaMode.Premultiplied);
+            crop = new SoftwareBitmapSource();
+            await crop.SetBitmapAsync(bitmap);
+            probe?.Mark("crop");
+            card = ResultCard.Prepare(crop, pixels, width, height, layout, screenshot.Bounds, scale, learningSource);
+            probe?.Mark("prepared");
+            var flight = Task.CompletedTask;
+            if (Motion.Enabled)
+            {
+                destination = new Border
+                {
+                    Width = layout.Card.Width, Height = 44, CornerRadius = new CornerRadius(8),
+                    Background = Ui.Res("SolidBackgroundFillColorBaseBrush"), BorderBrush = Ui.CardStroke,
+                    BorderThickness = new Thickness(1), RequestedTheme = Theme.Requested, IsHitTestVisible = false,
+                };
+                Canvas.SetLeft(destination, layout.Card.X); Canvas.SetTop(destination, layout.Card.Y);
+                ghost = new Image { Source = crop, Width = rect.Width, Height = rect.Height, Stretch = Stretch.Fill, IsHitTestVisible = false };
+                Canvas.SetLeft(ghost, rect.X); Canvas.SetTop(ghost, rect.Y);
+                canvas.Children.Add(destination); canvas.Children.Add(ghost);
+                flight = FlyToPreview(ghost, destination, rect, layout.Card, probe);
+            }
+            probe?.Mark("launched");
+            _ = card.Recognize();
+            probe?.Mark("ocrDispatched");
+            await flight;
+            probe?.Mark("landed");
+            card.Reveal(pin, probe);
+            return card;
         }
-        Animate(transform, "TranslateX", fromX, fromX * 0.42, 0); Animate(transform, "TranslateY", fromY, fromY * 0.42 - 18, 0);
-        Animate(transform, "ScaleX", fromSx, (fromSx + 1) / 2, 1); Animate(transform, "ScaleY", fromSy, (fromSy + 1) / 2, 1);
-        var fade = new DoubleAnimation { From = 0, To = 1, Duration = duration * 0.8, BeginTime = duration * 0.2 }; Storyboard.SetTarget(fade, silhouette); Storyboard.SetTargetProperty(fade, "Opacity"); story.Children.Add(fade);
-        var clear = new DoubleAnimation { From = 1, To = 0, Duration = duration }; Storyboard.SetTarget(clear, dim); Storyboard.SetTargetProperty(clear, "Opacity"); story.Children.Add(clear);
-        var done = new TaskCompletionSource(); story.Completed += (_, _) => done.TrySetResult();
-        _ = card.Recognize();
-        story.Begin();
-        await done.Task;
-        card.Reveal();
-        await Task.Delay(30);
-        canvas.Children.Remove(ghost); canvas.Children.Remove(silhouette); flying = false;
-        Hide();
-        return card;
+        catch (Exception error)
+        {
+            card?.Close();
+            App.Log(error);
+            App.Shell?.Notice("框选结果显示失败，请重新框选。", true);
+            return null;
+        }
+        finally
+        {
+            if (card is null) crop?.Dispose();
+            if (ghost is not null) canvas.Children.Remove(ghost);
+            if (destination is not null) canvas.Children.Remove(destination);
+            var shade = ElementCompositionPreview.GetElementVisual(dim);
+            shade.StopAnimation("Opacity"); shade.Opacity = 1;
+            flying = false;
+            Hide();
+        }
+    }
+
+    // 合成线程上的单段位移和等比缩放共用一条速度曲线。结束即交接，不阻塞在半程或等待 OCR。
+    private Task FlyToPreview(Image ghost, Border destination, Rect from, Rect card, CaptureFrameProbe? probe)
+    {
+        var endScale = (float)Math.Min(1, Math.Min(52 / from.Width, 24 / from.Height));
+        var dx = (float)(card.Right - 146 - from.X - from.Width / 2);
+        var dy = (float)(card.Top + 22 - from.Y - from.Height / 2);
+        var duration = TimeSpan.FromMilliseconds(Math.Clamp(82 + Math.Sqrt(dx * dx + dy * dy) * 0.039, 98, 136));
+        probe?.Plan(duration);
+        var visual = ElementCompositionPreview.GetElementVisual(ghost);
+        ElementCompositionPreview.SetIsTranslationEnabled(ghost, true);
+        visual.CenterPoint = new Vector3((float)from.Width / 2, (float)from.Height / 2, 0);
+        var compositor = visual.Compositor;
+        var curve = compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.36f), new Vector2(0.48f, 1f));
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+        batch.Completed += (_, _) => complete.TrySetResult();
+        var move = compositor.CreateVector3KeyFrameAnimation();
+        move.InsertKeyFrame(0, Vector3.Zero); move.InsertKeyFrame(1, new Vector3(dx, dy, 0), curve);
+        move.Duration = duration;
+        var shrink = compositor.CreateVector3KeyFrameAnimation();
+        shrink.InsertKeyFrame(0, Vector3.One);
+        shrink.InsertKeyFrame(1, new Vector3(endScale, endScale, 1), curve);
+        shrink.Duration = duration;
+        visual.StartAnimation("Translation", move);
+        visual.StartAnimation("Scale", shrink);
+        void Fade(UIElement item, float start, float end)
+        {
+            var animation = compositor.CreateScalarKeyFrameAnimation();
+            animation.InsertKeyFrame(0, start); animation.InsertKeyFrame(1, end, curve);
+            animation.Duration = duration;
+            ElementCompositionPreview.GetElementVisual(item).StartAnimation("Opacity", animation);
+        }
+        Fade(destination, 0, 1);
+        Fade(dim, 1, 0);
+        batch.End();
+        return Task.WhenAny(complete.Task, Task.Delay(duration + TimeSpan.FromMilliseconds(50)));
     }
 }
 

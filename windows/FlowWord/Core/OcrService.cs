@@ -21,6 +21,77 @@ internal static class OcrService
     public static bool HasEnglish => OcrEngine.AvailableRecognizerLanguages.Any(language => language.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase));
     private static OcrEngine? Engine => engine ??= (OcrEngine.AvailableRecognizerLanguages.FirstOrDefault(language => language.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase)) is { } english ? OcrEngine.TryCreateFromLanguage(english) : null) ?? OcrEngine.TryCreateFromUserProfileLanguages();
 
+    // 框选小字时可能夹带相邻汉字或图标的半截笔画。只处理纯色底单行小图的识别副本。
+    public static byte[] PrepareCapture(byte[] pixels, int width, int height)
+    {
+        if (height is < 12 or > 144 || width < 32 || width < height || width > 2048) return pixels;
+        int Light(int i) => (pixels[i] * 114 + pixels[i + 1] * 587 + pixels[i + 2] * 299) / 1000;
+        var background = Light(0);
+        bool Ink(int x, int y) => Math.Abs(Light((y * width + x) * 4) - background) >= 55;
+
+        // 放大后的边缘像素会变淡，沿原边界向内取至多 3 列。单笔斜杠、横线和竖线保留。
+        int EdgeRuns(int edge, int step)
+        {
+            // 真正留有空白边的文字保留，避免碰巧靠近边缘的字母被当成残笔。
+            bool touchesEdge = false;
+            for (int y = 0; y < height && !touchesEdge; y++)
+                touchesEdge = Math.Abs(Light((y * width + edge) * 4) - background) >= 18;
+            if (!touchesEdge) return 0;
+            int max = 0;
+            for (int offset = 0; offset <= Math.Min(3, height / 32); offset++)
+            {
+                int count = 0;
+                bool previous = false;
+                for (int y = 0; y < height; y++)
+                {
+                    var current = Ink(edge + step * offset, y);
+                    if (current && !previous) count++;
+                    previous = current;
+                }
+                max = Math.Max(max, count);
+            }
+            return max;
+        }
+        var leftRuns = EdgeRuns(0, 1);
+        var rightRuns = EdgeRuns(width - 1, -1);
+        if (Math.Max(leftRuns, rightRuns) < 3) return pixels;
+
+        var columns = new bool[width];
+        int top = height, bottom = -1;
+        for (int y = 0; y < height; y++)
+        {
+            bool occupied = false;
+            for (int x = 0; x < width; x++)
+            {
+                if (!Ink(x, y)) continue;
+                occupied = columns[x] = true;
+            }
+            if (!occupied) continue;
+            if (bottom >= 0 && y - bottom > 2) return pixels;
+            top = Math.Min(top, y);
+            bottom = y;
+        }
+        int band = bottom - top + 1;
+        if (top < 2 || bottom >= height - 2 || band < 8) return pixels;
+        // 从有效笔画往内找第一条空列。只有窄于半个字高、与正文分离的多笔残片才处理。
+        int left = leftRuns >= 3 ? Array.IndexOf(columns, false, Array.IndexOf(columns, true)) : 0;
+        int right = rightRuns >= 3 ? Array.LastIndexOf(columns, false, Array.LastIndexOf(columns, true)) : width - 1;
+        if (left < 0 || left > band * 0.45) left = 0;
+        if (right < 0 || width - 1 - right > band * 0.45) right = width - 1;
+        if ((left == 0 && right == width - 1) || right - left < 2 * band) return pixels;
+        var first = Array.IndexOf(columns, true, left, right - left + 1);
+        var last = Array.LastIndexOf(columns, true, right, right - left + 1);
+        if (first < 0 || last - first < band) return pixels;
+        var copy = (byte[])pixels.Clone();
+        for (int y = top; y <= bottom; y++)
+        {
+            var offset = y * width * 4;
+            for (int x = 0; x < left; x++) Buffer.BlockCopy(pixels, offset + left * 4, copy, offset + x * 4, 4);
+            for (int x = right + 1; x < width; x++) Buffer.BlockCopy(pixels, offset + right * 4, copy, offset + x * 4, 4);
+        }
+        return copy;
+    }
+
     // Recognize 识别 BGRA 像素，width/height 为像素尺寸；返回按版面保留格式后的文字，系统无可用识别器时返回 null
     public static async Task<string?> Recognize(byte[] bgra, int width, int height)
     {
@@ -42,6 +113,14 @@ internal static class OcrService
         var enabled = LearningLanguages.Enabled;
         var primary = LearningLanguages.Primary;
         var mode = LearningLanguages.Detect;
+        if (mode == "primary" && primary != "en")
+        {
+            var selected = await LinesForLanguage(bgra, width, height, primary);
+            if (selected.Count == 0) return SingleFallback("");
+            // 亚洲语言不能被英文段落合并规则拆成带空格的单字
+            if (primary is "ja" or "ko") return SingleFallback(string.Join('\n', selected.Select(line => line.Text)));
+            return await LayoutLines(selected);
+        }
         var useEnglishFallback = enabled.Contains("en") && (mode == "auto" || primary == "en") && !HasEnglish;
         var installed = OcrEngine.AvailableRecognizerLanguages;
         var engines = enabled.Select(code => (Code: code, Language: installed.FirstOrDefault(language =>
@@ -49,6 +128,13 @@ internal static class OcrService
             .Where(item => item.Language is not null)
             .Select(item => (item.Code, Engine: OcrEngine.TryCreateFromLanguage(item.Language))).Where(item => item.Engine is not null).ToList();
         if (useEnglishFallback && Engine is { } system) engines.Add(("en", system));
+        if (mode == "primary") engines.RemoveAll(item => item.Code != primary);
+        if (!engines.Any(item => item.Code == primary) && HasModel(primary))
+        {
+            var bundled = await LinesForLanguage(bgra, width, height, primary);
+            if (bundled.Count > 0 && LearningLanguageDetector.Detect(string.Join(' ', bundled.Select(l => l.Text)), enabled, primary, mode) == primary)
+                return primary is "ja" or "ko" ? SingleFallback(string.Join('\n', bundled.Select(l => l.Text))) : await LayoutLines(bundled);
+        }
         if (engines.Count == 0 && !useEnglishFallback)
             throw new InvalidOperationException("没有装 " + string.Join("、", enabled.Select(code => LearningLanguages.Find(code).Name)) + " 的文字识别包");
 
@@ -82,6 +168,47 @@ internal static class OcrService
         }
         return best is null ? SingleFallback("") : await LayoutLines(best);
     }
+
+    private static string? ModelName(string code) => code switch
+    {
+        "fr" => "fra", "de" => "deu", "es" => "spa", "ru" => "rus", "ja" => "jpn", "ko" => "kor", _ => null,
+    };
+
+    public static bool HasModel(string code) => ModelName(code) is { } name &&
+        File.Exists(Path.Combine(AppPaths.WebDir, "native", "ocr", name + ".traineddata.gz"));
+
+    // 先试系统同语种 OCR，未安装时用随程序提供的识别数据。换算回原图像素供字幕取行。
+    public static async Task<List<OcrLineBox>> LinesForLanguage(byte[] pixels, int width, int height, string language)
+    {
+        if (language == "en") return await RecognizeLines(pixels, width, height);
+        var installed = OcrEngine.AvailableRecognizerLanguages.FirstOrDefault(item => item.LanguageTag.Split('-')[0].Equals(language, StringComparison.OrdinalIgnoreCase));
+        if (installed is not null && OcrEngine.TryCreateFromLanguage(installed) is { } windows)
+        {
+            var lines = await RecognizeLines(pixels, width, height, windows);
+            if (lines.Count > 0) return lines;
+        }
+        if (!HasModel(language)) return new();
+        var response = await TesseractResponse(pixels, width, height, language);
+        if (response["ok"]?.GetValue<bool>() != true) return new();
+        var scale = height < 120 ? 2 : 1;
+        var result = new List<OcrLineBox>();
+        foreach (var line in (response["lines"] as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            var value = line["text"]?.ToString()?.Trim() ?? "";
+            if (language == "ja") value = Regex.Replace(value, @"(?<=[\u3040-\u30ff\u3400-\u9fff])\s+(?=[\u3040-\u30ff\u3400-\u9fff。、！？])", "");
+            if (value.Length == 0) continue;
+            double Pixel(string field) => (double?)line[field] / scale ?? 0;
+            var rect = new Rect(Math.Max(0, Pixel("left") - 16), Math.Max(0, Pixel("top") - 16),
+                Math.Max(1, Pixel("width")), Math.Max(1, Pixel("height")));
+            result.Add(new OcrLineBox(value, rect, new List<OcrWord>()));
+        }
+        if (result.Count == 0 && response["text"]?.ToString() is { Length: > 0 } text)
+            result.Add(new OcrLineBox(text, new Rect(0, 0, width, height), new List<OcrWord>()));
+        return result;
+    }
+
+    public static Task<List<OcrLineBox>> SubtitleLines(byte[] pixels, int width, int height) =>
+        LinesForLanguage(pixels, width, height, LearningLanguages.Primary);
 
     // LayoutLines 把识别出的行和边界框交给共用学习引擎切块；引擎未就绪时退回本地合并
     public static async Task<OcrLayoutResult> LayoutLines(List<OcrLineBox> lines)
@@ -186,11 +313,12 @@ internal static class OcrService
     }
 
     // Score 识别质量：英文单词里能在离线词典查到的比例（含 I / a），词中夹数字、孤立竖线 |、中文标点/汉字杂符（如中文识别器把 I 认成《）或非 I/a 单字母要扣分
-    public static double Score(string? value)
+    public static double Score(string? value, DictionaryService? dictionary = null)
     {
+        dictionary ??= App.Dictionary;
         var words = Regex.Matches(value ?? "", "[A-Za-z]+").Select(match => match.Value.ToLowerInvariant()).ToList();
         if (words.Count == 0) return 0;
-        var known = words.Count(word => word is "i" or "a" || (word.Length > 1 && (App.Dictionary.Lookup(word) is not null || (word.Length > 3 && App.Dictionary.Lookup(word.TrimEnd('s')) is not null))));
+        var known = words.Count(word => word is "i" or "a" || (word.Length > 1 && (dictionary.Lookup(word) is not null || (word.Length > 3 && dictionary.Lookup(word.TrimEnd('s')) is not null))));
         var broken = Regex.Matches(value ?? "", @"\b[A-Za-z]*\d+[A-Za-z]+\b|\b[A-Za-z]+\d+[A-Za-z]*\b|(?<![A-Za-z])[b-hj-zB-HJ-Z](?![A-Za-z'])|[|¦\\/]|[\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF]").Count;
         return (known - broken * 1.5) / words.Count;
     }
@@ -204,7 +332,10 @@ internal static class OcrService
     }
 
     // TesseractStructured 返回随包英文识别的版面切块结果，深底白字字幕先反相留白边
-    private static async Task<OcrLayoutResult?> TesseractStructured(byte[] bgra, int width, int height)
+    private static async Task<OcrLayoutResult?> TesseractStructured(byte[] bgra, int width, int height) =>
+        ParseLayout(await TesseractResponse(bgra, width, height, "en"));
+
+    private static async Task<JsonObject> TesseractResponse(byte[] bgra, int width, int height, string language)
     {
         var (prepared, outW, outH) = await Task.Run(() => PrepareEnglishImage(bgra, width, height));
         using var rawBitmap = SoftwareBitmap.CreateCopyFromBuffer(prepared.AsBuffer(), BitmapPixelFormat.Bgra8, outW, outH, BitmapAlphaMode.Premultiplied);
@@ -212,8 +343,7 @@ internal static class OcrService
         using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream); encoder.SetSoftwareBitmap(scaled ?? rawBitmap); await encoder.FlushAsync();
         var bytes = new byte[stream.Size]; stream.Seek(0); await stream.ReadAsync(bytes.AsBuffer(), (uint)stream.Size, Windows.Storage.Streams.InputStreamOptions.None);
-        var response = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_OCR", ["image"] = "data:image/png;base64," + Convert.ToBase64String(bytes) });
-        return ParseLayout(response);
+        return await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_OCR", ["language"] = language, ["image"] = "data:image/png;base64," + Convert.ToBase64String(bytes) });
     }
 
     // PrepareEnglishImage 生成与复核识别一致的 BGRA 像素；只读原图，可在后台完成
@@ -233,7 +363,9 @@ internal static class OcrService
         var outW = width + pad * 2;
         var outH = height + pad * 2;
         var prepared = new byte[outW * outH * 4];
-        byte bg = invert ? (byte)255 : (byte)245;
+        // 让留白尽量与画面底色一致，避免在白底单行文字外被识别出一圈虚假的笔画。
+        var corner = (bgra[2] * 299 + bgra[1] * 587 + bgra[0] * 114) / 1000;
+        byte bg = (byte)Math.Clamp(invert ? 255 - corner : corner, 235, 255);
         for (var i = 0; i < prepared.Length; i += 4) { prepared[i] = bg; prepared[i + 1] = bg; prepared[i + 2] = bg; prepared[i + 3] = 255; }
         for (var y = 0; y < height; y++)
         {
@@ -280,11 +412,25 @@ internal static class OcrService
         var candidateScore = Score(candidate);
         LastReviewDebug = $"hasEn={hasEnglish} first=[{first}]({firstScore:0.00}) tessDone={done} tess=[{candidate ?? "<null>"}]({candidateScore:0.00})";
         if (candidate is { Length: > 0 } && (!usable || candidateScore > firstScore + 0.04)) return usable ? KeepCase(candidate, first) : candidate;
+        // 两个引擎只有大小写不同，优先保留系统读法。仅纠正有词典发音、且复核明确读成小写的异常词中大写。
+        if (candidate is not null && string.Equals(first, candidate, StringComparison.OrdinalIgnoreCase))
+            return CheckWordCase(first, candidate);
         return first;
 
         async Task<string> ReadWindows() => keepLines
             ? string.Join('\n', (await RecognizeLines(bgra, width, height)).Select(line => line.Text))
             : (await Recognize(bgra, width, height))?.Trim() ?? "";
+    }
+
+    internal static string CheckWordCase(string original, string review)
+    {
+        if (!string.Equals(original, review, StringComparison.OrdinalIgnoreCase)) return original;
+        return Regex.Replace(original, @"\b[a-z]+[A-Z][a-z]+\b", match =>
+        {
+            var word = review.Substring(match.Index, match.Length);
+            return word.All(char.IsLower) && App.Dictionary.Lookup(word)?["phonetic"]?.ToString() is { Length: > 0 }
+                ? word : match.Value;
+        });
     }
 
     // KeepCase 复核结果的字母更准，但大小写不如 Windows 识别可靠：同一个词只是大小写不同时，按 Windows 的写法（忽略中文识别把普通短词全大写的噪声）

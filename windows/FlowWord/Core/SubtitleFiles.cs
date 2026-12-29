@@ -156,9 +156,10 @@ internal static class SubtitleFiles
         {
             var full = Path.GetFullPath(path);
             var written = File.GetLastWriteTimeUtc(full);
-            if (Cache.TryGetValue(full, out var hit) && hit.Written == written) return hit.Track;
+            var key = full + "|" + LearningLanguages.Primary + "|" + LearningLanguages.Detect + "|" + string.Join(",", LearningLanguages.Enabled);
+            if (Cache.TryGetValue(key, out var hit) && hit.Written == written) return hit.Track;
             var track = loader();
-            if (track is not null && track.Cues.Count > 0) Cache[full] = (written, track);
+            if (track is not null && track.Cues.Count > 0) Cache[key] = (written, track);
             return track;
         }
         catch (Exception error)
@@ -168,7 +169,18 @@ internal static class SubtitleFiles
         }
     }
 
-    // FindBestSidecar 在同目录挑选与 stem 匹配的最佳英文外挂字幕
+    private static string[] TrackLabels => LearningLanguages.Primary switch
+    {
+        "fr" => ["fr", "fra", "fre", "french"], "de" => ["de", "deu", "ger", "german"],
+        "es" => ["es", "spa", "spanish"], "ru" => ["ru", "rus", "russian"],
+        "ja" => ["ja", "jpn", "japanese"], "ko" => ["ko", "kor", "korean"],
+        _ => ["en", "eng", "english"],
+    };
+
+    private static int TrackPriority(string? language) => TrackLabels.Contains(language?.ToLowerInvariant()) ? 3 :
+        language is "" or "und" or null ? 2 : 1;
+
+    // FindBestSidecar 同名外挂字幕优先选择主学语言
     public static string? FindBestSidecar(string directory, string stem)
     {
         var candidates = new List<(string Path, int Score)>();
@@ -183,7 +195,7 @@ internal static class SubtitleFiles
 
             var score = 0;
             var lowerSuffix = suffix.ToLowerInvariant();
-            if (Regex.IsMatch(lowerSuffix, @"(?:^|[._\-\s])(en|eng|en-us|en-gb|english)(?:$|[._\-\s])")) score += 100;
+            if (Regex.Split(lowerSuffix, @"[._\-\s]+").Any(TrackLabels.Contains)) score += 100;
             else if (suffix.Length == 0) score += 70;
             else if (Regex.IsMatch(lowerSuffix, @"(?:^|[._\-\s])(zh|chs|cht|cn|sc|tc|ja|jpn|ko|kor|fr|de|es|ru)(?:$|[._\-\s])")) score -= 50;
             else score += 20;
@@ -322,8 +334,9 @@ internal static class SubtitleFiles
             if (value.Length > 0) cleaned.Add(value);
         }
         if (cleaned.Count == 0) return "";
-        var englishLines = cleaned.Where(SubtitleLocator.English).ToList();
-        var chosen = englishLines.Count > 0 ? englishLines : cleaned;
+        var matching = cleaned.Where(SubtitleLocator.MatchesLanguage).ToList();
+        var preferred = matching.Where(line => LearningLanguageDetector.Detect(line, LearningLanguages.Enabled, LearningLanguages.Primary, "auto") == LearningLanguages.Primary).ToList();
+        var chosen = preferred.Count > 0 ? preferred : matching.Count > 0 ? matching : cleaned;
         return Regex.Replace(string.Join(' ', chosen), @"\s{2,}", " ").Trim();
     }
 
@@ -390,7 +403,7 @@ internal static class SubtitleFiles
                     {
                         ParseMkvTracks(stream, childEnd, textTracks, IsTextCodec);
                         chosen = textTracks
-                            .OrderByDescending(t => t.Language is "eng" or "en" ? 3 : t.Language is "" or "und" ? 2 : 1)
+                            .OrderByDescending(t => TrackPriority(t.Language))
                             .ThenByDescending(t => t.Codec is "S_TEXT/UTF8" or "S_TEXT/WEBVTT" ? 2 : 1)
                             .FirstOrDefault();
                         if (chosen is null) return null; // 只有图片字幕或没有字幕轨道，提前结束不扫描整文件
@@ -758,7 +771,7 @@ internal static class SubtitleFiles
                 timeTicks += dur;
             }
         }
-        var score = lang is "eng" ? 3 : lang is "" or "und" ? 2 : 1;
+        var score = TrackPriority(lang);
         return (score, cues);
     }
 

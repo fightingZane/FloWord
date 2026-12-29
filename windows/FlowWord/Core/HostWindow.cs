@@ -9,6 +9,8 @@ internal sealed class HostWindow
     private static Win32.WndProc? procedure;   // 必须常驻引用，防止回调被回收
     private readonly Dictionary<int, Action> hotkeys = new();
     private int nextHotkey = 1;
+    // 独立测试用例不得占用用户常用键，也不能意外操作播放器或剪贴板。
+    private readonly bool simulateKeys = TestHooks.Enabled && Environment.GetEnvironmentVariable("FLOWWORD_NATIVE_TEST_HOTKEYS") == "isolated";
     private bool trayAdded;
     private IntPtr trayIcon;
     public IntPtr Handle { get; }
@@ -58,12 +60,13 @@ internal sealed class HostWindow
     {
         if (!Hotkeys.TryParse(accelerator, out var modifiers, out var key)) return 0;
         var id = nextHotkey++;
-        if (!Win32.RegisterHotKey(Handle, id, modifiers | Win32.MOD_NOREPEAT, key)) return 0;
+        if (simulateKeys && accelerator == Environment.GetEnvironmentVariable("FLOWWORD_NATIVE_TEST_BUSY_KEY")) return 0;
+        if (!simulateKeys && !Win32.RegisterHotKey(Handle, id, modifiers | Win32.MOD_NOREPEAT, key)) return 0;
         hotkeys[id] = action; return id;
     }
 
     // UnregisterHotkey 取消编号为 id 的快捷键
-    public void UnregisterHotkey(int id) { if (id == 0) return; Win32.UnregisterHotKey(Handle, id); hotkeys.Remove(id); }
+    public void UnregisterHotkey(int id) { if (id == 0) return; if (!simulateKeys) Win32.UnregisterHotKey(Handle, id); hotkeys.Remove(id); }
 
     // ShowTray 显示托盘图标，tip 为悬停提示
     public void ShowTray(string tip)
@@ -143,37 +146,4 @@ internal sealed class HostWindow
         }
         return Win32.DefWindowProc(hwnd, message, wParam, lParam);
     }
-}
-
-// Hotkeys 解析与 Electron 版相同格式的组合键文字，例如 Control+Alt+F9
-internal static class Hotkeys
-{
-    // TryParse 把 accelerator 拆成修饰键与虚拟键码，必须含 Ctrl 或 Alt，避免影响正常输入
-    public static bool TryParse(string accelerator, out uint modifiers, out uint key)
-    {
-        modifiers = 0; key = 0;
-        foreach (var raw in (accelerator ?? "").Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var part = raw.ToUpperInvariant();
-            switch (part)
-            {
-                case "CONTROL" or "CTRL" or "COMMANDORCONTROL" or "CMDORCTRL": modifiers |= Win32.MOD_CONTROL; break;
-                case "ALT" or "OPTION": modifiers |= Win32.MOD_ALT; break;
-                case "SHIFT": modifiers |= Win32.MOD_SHIFT; break;
-                case "SUPER" or "META" or "WIN": modifiers |= Win32.MOD_WIN; break;
-                default: key = VirtualKey(part); break;
-            }
-        }
-        return key != 0 && (modifiers & (Win32.MOD_CONTROL | Win32.MOD_ALT)) != 0;
-    }
-
-    private static uint VirtualKey(string part)
-    {
-        if (part.Length == 1 && char.IsLetterOrDigit(part[0])) return part[0];
-        if (part.StartsWith('F') && int.TryParse(part[1..], out var f) && f is >= 1 and <= 24) return (uint)(0x6F + f);
-        return part switch { "SPACE" => 0x20, "TAB" => 0x09, "ENTER" or "RETURN" => 0x0D, "ESC" or "ESCAPE" => 0x1B, "INSERT" => 0x2D, "DELETE" => 0x2E, "HOME" => 0x24, "END" => 0x23, "PAGEUP" => 0x21, "PAGEDOWN" => 0x22, "UP" => 0x26, "DOWN" => 0x28, "LEFT" => 0x25, "RIGHT" => 0x27, "`" => 0xC0, "-" => 0xBD, "=" => 0xBB, "[" => 0xDB, "]" => 0xDD, ";" => 0xBA, "'" => 0xDE, "," => 0xBC, "." => 0xBE, "/" => 0xBF, _ => 0 };
-    }
-
-    // Display 把 accelerator 转成界面显示用的按键列表
-    public static string[] Display(string accelerator) => (accelerator ?? "").Split('+', StringSplitOptions.RemoveEmptyEntries).Select(part => part is "Control" or "CommandOrControl" ? "Ctrl" : part).ToArray();
 }

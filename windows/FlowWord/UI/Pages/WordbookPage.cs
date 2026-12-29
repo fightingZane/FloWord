@@ -34,20 +34,32 @@ internal sealed class WordbookPage : AppPage
     private readonly StackPanel detail = Ui.Stack(12);
     private readonly TextBlock summary = Ui.Body2("");
     private readonly TextBlock pageInfo = Ui.Caption("");
-    private readonly Button previous, next, batchDelete, batchStatus;
+    private readonly Button previous, next, batchDelete, batchStatus, practiceSet;
+    private int loadedVersion = -1;
     private readonly Button exportAnki;
     private readonly List<JsonObject> entries = new();
     private int offset, total;
     private CancellationTokenSource? typing;
+    private int queryVersion, summaryVersion;
+    private bool changingFilters, saving, editing, compact, inspecting;
+    private Action updatePanes = () => { };
+    private readonly StackPanel filterPanel = Ui.Stack(8);
+    private readonly ScrollViewer detailScroll = new() { HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Padding = new Thickness(2) };
+    private readonly ToggleButton showFilters = new() { Content = "筛选" };
+    private string? requestedId;
+    private string? requestedText;
+    internal sealed record EntryTarget(string Id, string Text, string Language);
 
     public WordbookPage()
     {
         NavigationCacheMode = NavigationCacheMode.Enabled;
         Ui.AutomationName(search, "搜索单词本");
-        search.TextChanged += async (_, _) => { typing?.Cancel(); var token = (typing = new CancellationTokenSource()).Token; try { await Task.Delay(250, token); offset = 0; await Load(); } catch (TaskCanceledException) { } };
-        foreach (var box in new[] { kind, status, source, tag, sort }) box.SelectionChanged += (_, _) => { offset = 0; _ = Load(); };
+        search.TextChanged += async (_, _) => { if (changingFilters) return; if (requestedId is not null && search.Text == requestedText) return; requestedId = null; queryVersion++; typing?.Cancel(); var token = (typing = new CancellationTokenSource()).Token; try { await Task.Delay(250, token); offset = 0; await Load(); } catch (TaskCanceledException) { } };
+        foreach (var box in new[] { kind, status, source, tag, sort }) box.SelectionChanged += (_, _) => { if (changingFilters) return; requestedId = null; offset = 0; _ = Load(); };
         previous = Ui.Button("上一页", "", () => { offset = Math.Max(0, offset - PageSize); _ = Load(); });
         next = Ui.Button("下一页", "", () => { offset += PageSize; _ = Load(); });
+        practiceSet = Ui.Button("练习本页", null, PracticeVisible);
+        practiceSet.Visibility = Visibility.Collapsed;
         batchDelete = Ui.Button("删除所选", "", () => _ = DeleteSelected());
         batchStatus = Ui.Button("所选设为…", "", () => { });
         var statusMenu = new MenuFlyout();
@@ -70,34 +82,113 @@ internal sealed class WordbookPage : AppPage
         ankiMenu.Items.Add(ankiSettingsItem);
         exportAnki.Flyout = ankiMenu;
 
-        var header = new Grid(); header.ColumnDefinitions.Add(new ColumnDefinition()); header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.Children.Add(Ui.Stack(4, Ui.Title("单词本"), summary));
-        var commands = Ui.Row(8, exportAnki, Ui.Button("开始复习", "", () => App.Shell?.Open("review"), accent: true), Ui.Button("导出备份", "", () => _ = Export()), Ui.Button("导入备份", "", () => _ = Import()));
-        commands.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(commands, 1); header.Children.Add(commands);
-        var filters = new WrapPanel { LineSpacing = 8 };
-        foreach (var element in new FrameworkElement[] { search, kind, status, source, tag, sort }) { element.Margin = new Thickness(0, 0, 8, 0); filters.Children.Add(element); }
+        var backup = Ui.Button("备份", "\uE8B7");
+        var backupMenu = new MenuFlyout();
+        var export = new MenuFlyoutItem { Text = "导出备份" };
+        var import = new MenuFlyoutItem { Text = "导入备份" };
+        export.Click += (_, _) => _ = Export();
+        import.Click += (_, _) => _ = Import();
+        backupMenu.Items.Add(export); backupMenu.Items.Add(import); backup.Flyout = backupMenu;
+        var review = Ui.Button("开始复习", "\uE768", () => App.Shell?.Open("review"), accent: true);
+        var commands = Ui.Row(8, exportAnki, backup, review);
+        var heading = Ui.Stack(4, Ui.Title("单词本"), summary);
+        var header = Ui.WithAction(heading, commands);
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        header.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        header.SizeChanged += (_, e) =>
+        {
+            var small = e.NewSize.Width < 640;
+            Grid.SetColumnSpan(heading, small ? 2 : 1);
+            Grid.SetColumn(commands, small ? 0 : 1);
+            Grid.SetColumnSpan(commands, small ? 2 : 1);
+            Grid.SetRow(commands, small ? 1 : 0);
+            header.RowSpacing = small ? 10 : 0;
+        };
+
         Ui.AutomationName(languageBar, "语言筛选");
-        var toolbar = Ui.Stack(10, languageBar, filters);
+        search.MinWidth = 0;
+        var reset = Ui.Link("清除筛选", () => { ResetFilters(); _ = Load(); });
+        filterPanel.Children.Add(Ui.Wrap(8, kind, status, source, tag, reset));
+        filterPanel.Visibility = Visibility.Collapsed;
+        showFilters.Click += (_, _) => filterPanel.Visibility = showFilters.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        Ui.AutomationName(showFilters, "筛选单词本");
+        var toolbar = Ui.Stack(10, languageBar, Ui.WithAction(search, Ui.Row(8, sort, showFilters)), filterPanel);
 
         list.ItemTemplate = null;
+        list.IsItemClickEnabled = true;
+        list.ItemClick += (_, _) =>
+        {
+            if (compact && !Win32.KeyDown(Win32.VK_CONTROL) && !Win32.KeyDown(Win32.VK_SHIFT))
+                DispatcherQueue.TryEnqueue(() => { if (Selected is not null && list.SelectedItems.Count == 1) { inspecting = true; updatePanes(); } });
+        };
+        list.KeyDown += (_, args) =>
+        {
+            if (compact && args.Key == Windows.System.VirtualKey.Enter && Selected is not null && list.SelectedItems.Count == 1)
+            {
+                args.Handled = true;
+                inspecting = true;
+                updatePanes();
+            }
+        };
         list.SelectionChanged += (_, _) => { SkipHeaders(); ShowDetail(); };
         var listHost = new Grid(); listHost.RowDefinitions.Add(new RowDefinition()); listHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         listHost.Children.Add(list);
-        var pager = Ui.Row(8, previous, pageInfo, next, batchStatus, batchDelete); pager.Margin = new Thickness(0, 8, 0, 0); pageInfo.VerticalAlignment = VerticalAlignment.Center;
+        var pager = Ui.Wrap(6, previous, pageInfo, next, practiceSet, batchStatus, batchDelete); pager.Margin = new Thickness(0, 8, 0, 0); pageInfo.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetRow(pager, 1); listHost.Children.Add(pager);
 
-        var split = new Grid { ColumnSpacing = 16 };
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
-        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 280 });
-        split.Children.Add(Ui.Card(listHost, 8));
-        var detailScroll = new ScrollViewer { Content = detail, Padding = new Thickness(4) };
+        var split = new Grid { ColumnSpacing = 12 };
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+        var listCard = Ui.Card(listHost, 8); split.Children.Add(listCard);
+        detailScroll.Content = detail;
         var detailCard = Ui.Card(detailScroll, 18); Grid.SetColumn(detailCard, 1); split.Children.Add(detailCard);
 
-        var page = new Grid { Margin = new Thickness(36, 24, 36, 24), RowSpacing = 14 };
+        var back = Ui.Button("返回单词本", "\uE72B", () =>
+        {
+            inspecting = false;
+            if (requestedId is not null) { ResetFilters(); _ = Load(); }
+            updatePanes();
+            list.Focus(FocusState.Programmatic);
+        });
+        var toolbarScroll = new ScrollViewer
+        {
+            Content = toolbar, HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        updatePanes = () =>
+        {
+            var opened = compact && inspecting && Selected is not null;
+            var details = opened || total == 0;
+            practiceSet.Visibility = entries.Count > 1 && (compact || list.SelectedItems.Count <= 1)
+                ? Visibility.Visible : Visibility.Collapsed;
+            header.Visibility = toolbarScroll.Visibility = opened ? Visibility.Collapsed : Visibility.Visible;
+            back.Visibility = opened ? Visibility.Visible : Visibility.Collapsed;
+            listCard.Visibility = compact && details ? Visibility.Collapsed : Visibility.Visible;
+            detailCard.Visibility = compact && !details ? Visibility.Collapsed : Visibility.Visible;
+            Grid.SetColumnSpan(listCard, compact ? 2 : 1);
+            Grid.SetColumn(detailCard, compact ? 0 : 1);
+            Grid.SetColumnSpan(detailCard, compact ? 2 : 1);
+        };
+        split.SizeChanged += (_, e) =>
+        {
+            compact = e.NewSize.Width < 550;
+            updatePanes();
+        };
+        var page = new Grid { Margin = new Thickness(28, 22, 28, 22), RowSpacing = 14 };
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        page.Children.Add(header); Grid.SetRow(toolbar, 1); page.Children.Add(toolbar); Grid.SetRow(split, 2); page.Children.Add(split);
+        page.SizeChanged += (_, e) => toolbarScroll.MaxHeight = Math.Max(44, e.NewSize.Height * 0.30);
+        page.Children.Add(header); page.Children.Add(back);
+        Grid.SetRow(toolbarScroll, 1); page.Children.Add(toolbarScroll);
+        Grid.SetRow(split, 2); page.Children.Add(split);
+        updatePanes();
         Content = page;
-        App.Engine.Event += value => { if (value["message"]?["type"]?.ToString() == "FLOWWORD_BOOK_CHANGED") DispatcherQueue.TryEnqueue(() => _ = Refresh(keepSelection: true)); };
+        void OnBookEvent(JsonObject value)
+        {
+            if (value["message"]?["type"]?.ToString() == "FLOWWORD_BOOK_CHANGED" && !saving && !editing)
+                DispatcherQueue.TryEnqueue(() => _ = Refresh(keepSelection: true));
+        }
+        Loaded += (_, _) => App.Engine.Event += OnBookEvent;
+        Unloaded += (_, _) => App.Engine.Event -= OnBookEvent;
         // 语言设置变了（范围、主学语言）就重读；只在页面显示时订阅，离开页面后回来由 Shown 重读
         Action<JsonObject> languageChanged = patch => { if (patch.ContainsKey(LearningLanguages.Key)) DispatcherQueue.TryEnqueue(() => _ = Refresh(keepSelection: true)); };
         Loaded += (_, _) => App.Settings.Changed += languageChanged;
@@ -156,6 +247,7 @@ internal sealed class WordbookPage : AppPage
     private void SelectLanguage(string code)
     {
         if (code == language) { BuildLanguageBar(); return; }
+        requestedId = null;
         language = code; offset = 0;
         BuildLanguageBar();
         _ = Load();
@@ -226,16 +318,38 @@ internal sealed class WordbookPage : AppPage
 
     public override void Shown(object? parameter)
     {
-        if (parameter is string code && (code.Length == 0 || LearningLanguages.Known(code))) { language = code; languageChosen = true; offset = 0; }
+        inspecting = parameter is EntryTarget;
+        if (parameter is EntryTarget target)
+        {
+            ResetFilters(target.Text);
+            requestedId = target.Id;
+            requestedText = target.Text;
+            language = target.Language; languageChosen = true;
+        }
+        if (parameter is string code && (code.Length == 0 || LearningLanguages.Known(code))) { requestedId = null; language = code; languageChosen = true; offset = 0; }
         _ = Refresh();
+    }
+
+    private void ResetFilters(string text = "")
+    {
+        typing?.Cancel();
+        queryVersion++;
+        changingFilters = true;
+        search.Text = text;
+        foreach (var box in new[] { kind, status, source, tag, sort }) box.SelectedIndex = 0;
+        changingFilters = false;
+        offset = 0; requestedId = null;
+        language = ""; languageChosen = true;
+        BuildLanguageBar();
     }
 
     // LoadSummary 读取总数、各语言条数、来源与标签，用于头部统计、语言筛选条和筛选下拉；
     // 没手动选过语言时默认筛主学语言（只用到一门语言时不筛）
     private async Task LoadSummary()
     {
+        var version = ++summaryVersion;
         var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SUMMARY" });
-        if (result["ok"]?.GetValue<bool>() != true) return;
+        if (version != summaryVersion || result["ok"]?.GetValue<bool>() != true) return;
         var counts = result["counts"] as JsonObject;
         bookTotal = result["total"]?.GetValue<int>() ?? 0;
         summary.Text = $"共 {bookTotal} 条 · 单词 {counts?["word"] ?? 0} · 短语 {counts?["phrase"] ?? 0} · 语句 {counts?["sentence"] ?? 0}";
@@ -250,8 +364,10 @@ internal sealed class WordbookPage : AppPage
         else if (!languageChosen) language = visible.Contains(LearningLanguages.Primary) ? LearningLanguages.Primary : "";
         else if (language.Length > 0 && !visible.Contains(language)) language = "";
         BuildLanguageBar();
+        changingFilters = true;
         Refill(source, (result["sources"] as JsonArray)?.OfType<JsonObject>().Select(item => (item["id"]?.ToString() ?? "", $"{item["title"]} ({item["count"]})")) ?? []);
         Refill(tag, (result["tags"] as JsonArray)?.Select(item => (item?.ToString() ?? "", item?.ToString() ?? "")) ?? []);
+        changingFilters = false;
     }
 
     private static void Refill(ComboBox box, IEnumerable<(string Value, string Label)> options)
@@ -265,17 +381,39 @@ internal sealed class WordbookPage : AppPage
     // Load 按当前筛选读取一页条目；「全部语言」且用到多门语言时按语言分组（引擎按语言顺序排，本页再稳定排一次），每组前加标题
     private async Task Load(bool keepSelection = false)
     {
-        var selectedId = (list.SelectedItem as ListViewItem)?.Tag?.ToString();
+        var version = ++queryVersion;
+        var selectedId = requestedId ?? (keepSelection ? (list.SelectedItem as ListViewItem)?.Tag?.ToString() : null);
+        var filterCount = new[] { kind, status, source, tag }.Count(box => Value(box).Length > 0);
+        showFilters.Content = filterCount == 0 ? "筛选" : $"筛选 · {filterCount}";
         var grouped = language.Length == 0 && MultiLanguage;
         var query = new JsonObject { ["search"] = search.Text.Trim(), ["kind"] = Value(kind), ["status"] = Value(status), ["tag"] = Value(tag), ["sort"] = Value(sort), ["offset"] = offset, ["limit"] = PageSize };
         if (Value(source) is { Length: > 0 } sourceId) query["sourceId"] = sourceId;
         if (language.Length > 0) query["language"] = language;
         if (grouped) query["groupByLanguage"] = true;
         JsonObject result;
-        if (!languageSupported && language.Length > 0 && language != "en") result = new JsonObject { ["ok"] = true, ["total"] = 0, ["entries"] = new JsonArray() };   // 引擎还没有语言字段时旧词条都是英语
+        if (requestedId is { } id)
+        {
+            var found = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_BOOK_ENTRY", ["id"] = id });
+            if (version != queryVersion) return;
+            var item = found["entry"];
+            result = new JsonObject
+            {
+                ["ok"] = found["ok"]?.DeepClone(), ["error"] = found["error"]?.DeepClone(),
+                ["entries"] = item is null ? new JsonArray() : new JsonArray(item.DeepClone()), ["total"] = item is null ? 0 : 1,
+            };
+        }
+        else if (!languageSupported && language.Length > 0 && language != "en") result = new JsonObject { ["ok"] = true, ["total"] = 0, ["entries"] = new JsonArray() };   // 引擎还没有语言字段时旧词条都是英语
         else result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_QUERY", ["query"] = query });
+        if (version != queryVersion) return;
         if (result["ok"]?.GetValue<bool>() != true) { App.Shell?.Notice(result["error"]?.ToString() ?? "读取单词本失败", true); return; }
         total = result["total"]?.GetValue<int>() ?? 0;
+        if (offset > 0 && offset >= total)
+        {
+            offset = Math.Max(0, (total - 1) / PageSize * PageSize);
+            await Load(keepSelection);
+            return;
+        }
+        loadedVersion = version;
         entries.Clear(); entries.AddRange((result["entries"] as JsonArray)?.OfType<JsonObject>() ?? []);
         if (grouped)
         {
@@ -292,9 +430,31 @@ internal sealed class WordbookPage : AppPage
         }
         pageInfo.Text = total == 0 ? "没有符合条件的条目" : $"{offset + 1}–{Math.Min(total, offset + PageSize)} / {total}";
         previous.IsEnabled = offset > 0; next.IsEnabled = offset + PageSize < total;
-        if (keepSelection && selectedId is not null) list.SelectedItem = list.Items.OfType<ListViewItem>().FirstOrDefault(item => item.Tag?.ToString() == selectedId);
+        if (selectedId is not null) list.SelectedItem = list.Items.OfType<ListViewItem>().FirstOrDefault(item => item.Tag?.ToString() == selectedId);
+        if (requestedId is not null && list.SelectedItem is null)
+        {
+            requestedId = null;
+            inspecting = false;
+            ShowDetail();
+            App.Shell?.Notice("没有在当前结果中找到该词条，请重新搜索。", true);
+            return;
+        }
         if (list.SelectedItem is null && list.Items.OfType<ListViewItem>().FirstOrDefault(item => item.Tag is not null) is { } first) list.SelectedItem = first;
-        ShowDetail();
+        if (list.SelectedItem is not null) list.ScrollIntoView(list.SelectedItem);
+        else ShowDetail();
+    }
+
+    // 只练屏幕上这页或明确多选的条目。按当前排序取 ID，跳过语言分组标题。
+    private void PracticeVisible()
+    {
+        if (editing) { App.Shell?.Notice("请先保存词条修改。", true); return; }
+        if (loadedVersion != queryVersion) { App.Shell?.Notice("筛选结果正在更新，请稍后再试。", false); return; }
+        var chosen = list.SelectedItems.OfType<ListViewItem>().Select(row => row.Tag as string)
+            .OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var ids = entries.Select(row => row["id"]?.ToString()).OfType<string>()
+            .Where(id => chosen.Count < 2 || chosen.Contains(id)).ToArray();
+        if (ids.Length == 0) return;
+        App.Shell?.Open("review", new ReviewPage.PracticeTarget(Ids: ids));
     }
 
     private static ListViewItem Row(JsonObject entry)
@@ -316,14 +476,44 @@ internal sealed class WordbookPage : AppPage
     // ShowDetail 在右侧显示选中条目：可朗读、改释义、标签和状态，查看全部来源语境并回到原文
     private void ShowDetail()
     {
+        editing = false;
+        updatePanes();
+        detailScroll.ChangeView(null, 0, null, true);
         detail.Children.Clear();
         exportAnki.IsEnabled = true;
         var many = list.SelectedItems.Count > 1;
+        var label = many ? "练习所选" : "练习本页";
+        practiceSet.Content = $"{label} · {(many ? list.SelectedItems.Count : entries.Count)}";
+        Ui.AutomationName(practiceSet, label);
+        ToolTipService.SetToolTip(practiceSet, many ? "按列表顺序练习所选收藏，不改变复习计划" : "按当前筛选与排序练这一页。按住 Ctrl 或 Shift 可多选");
         batchDelete.Visibility = batchStatus.Visibility = many ? Visibility.Visible : Visibility.Collapsed;
-        if (many) { detail.Children.Add(Ui.Subtitle($"已选 {list.SelectedItems.Count} 条")); detail.Children.Add(Ui.Body2("可以批量导出到 Anki、设置状态或删除。按住 Ctrl 或 Shift 点击可以继续多选。")); return; }
+        if (many)
+        {
+            var ids = list.SelectedItems.OfType<ListViewItem>().Select(item => item.Tag as string).OfType<string>().ToHashSet();
+            var selected = entries.Where(row => ids.Contains(row["id"]!.ToString())).ToList();
+            var start = Ui.Button("练习所选", "\uE768", PracticeVisible, accent: true);
+            detail.Children.Add(Ui.WithAction(Ui.Subtitle($"已选 {selected.Count} 条"), start));
+            detail.Children.Add(Ui.Body2("按列表顺序练习，不改变复习计划。按住 Ctrl 或 Shift 可继续多选。"));
+            foreach (var row in selected)
+            {
+                var word = Ui.Strong(row["text"]!.ToString(), 16);
+                word.TextWrapping = TextWrapping.Wrap;
+                var example = (row["contexts"] as JsonArray)?.LastOrDefault()?["sentence"]?.ToString();
+                var hint = string.IsNullOrWhiteSpace(example) ? row["translation"]?.ToString() : example;
+                var content = Ui.Stack(5, word);
+                if (!string.IsNullOrWhiteSpace(hint))
+                {
+                    var preview = Ui.Body2(hint);
+                    preview.MaxLines = 2; preview.TextTrimming = TextTrimming.CharacterEllipsis;
+                    content.Children.Add(preview);
+                }
+                detail.Children.Add(Ui.Card(content, 12));
+            }
+            return;
+        }
         if (Selected is not { } entry)
         {
-            if (total == 0 && bookTotal > 0 && language.Length > 0 && search.Text.Length == 0)
+            if (total == 0 && bookTotal > 0 && language.Length > 0 && CountOf(language) == 0 && search.Text.Length == 0)
             {
                 var name = LearningLanguages.Find(language).Name;
                 detail.Children.Add(Ui.Subtitle($"还没有{name}词条"));
@@ -331,13 +521,26 @@ internal sealed class WordbookPage : AppPage
                 detail.Children.Add(Ui.Link("查看全部语言 →", () => { languageChosen = true; SelectLanguage(""); }));
                 return;
             }
-            detail.Children.Add(Ui.Subtitle(total == 0 && search.Text.Length == 0 ? "单词本还是空的" : "选择左侧一条查看详情"));
+            if (total == 0 && bookTotal > 0)
+            {
+                detail.Children.Add(Ui.Subtitle("没有匹配的词条"));
+                detail.Children.Add(Ui.Body2("换个关键词，或清除筛选后查看全部收藏。"));
+                detail.Children.Add(Ui.Button("清除搜索和筛选", null, () => { ResetFilters(); _ = Load(); }));
+                return;
+            }
+            detail.Children.Add(Ui.Subtitle(total == 0 ? "单词本还是空的" : "选择一条查看详情"));
             detail.Children.Add(Ui.Body2(total == 0 ? "在查词页、框选结果卡、学习浏览器的视频或划词卡里点「加入」，收藏的词句会出现在这里，并按记忆曲线安排复习。" : "点击条目查看释义、来源语境，也可以编辑或删除。"));
+            if (total == 0) detail.Children.Add(Ui.Button("去查词", "\uE721", () => App.Shell?.Open("lookup"), accent: true));
             return;
         }
         var text = entry["text"]?.ToString() ?? "";
         var entryLanguage = LearningLanguages.EntryLanguage(entry);
-        detail.Children.Add(Ui.Row(10, Ui.Text(text, 24, FontWeights.SemiBold), Ui.IconButton("", "朗读 " + text, () => Speech.Speak(text))));
+        var practice = Ui.Button("练习", "\uE768", () =>
+        {
+            if (editing) { App.Shell?.Notice("请先保存词条修改。", true); return; }
+            App.Shell?.Open("review", new ReviewPage.PracticeTarget(entry["id"]!.ToString()));
+        }, tooltip: "自由练习这条收藏，不改变复习进度");
+        detail.Children.Add(Ui.WithAction(Ui.Text(text, 23, FontWeights.SemiBold), Ui.Row(4, LearningViews.SpeakButton(text, entryLanguage), practice)));
         var meaning = new TextBox { Text = entry["translation"]?.ToString() ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Header = "释义", MinHeight = 64 };
         var part = new TextBox { Text = entry["partOfSpeech"]?.ToString() ?? "", Header = "词性 / 分类", MinWidth = 140 };
         var tags = new TextBox { Text = string.Join("，", (entry["tags"] as JsonArray)?.Select(item => item?.ToString()) ?? []), Header = "标签（用逗号分隔）" };
@@ -348,11 +551,34 @@ internal sealed class WordbookPage : AppPage
         languageBox.SelectedItem = languageBox.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag?.ToString() == entryLanguage) ?? languageBox.Items[0];
         var editable = new WrapPanel { LineSpacing = 8 };
         foreach (var element in MultiLanguage || entryLanguage != "en" ? new FrameworkElement[] { state, languageBox, part } : new FrameworkElement[] { state, part }) { element.Margin = new Thickness(0, 0, 8, 0); editable.Children.Add(element); }
-        detail.Children.Add(meaning); detail.Children.Add(editable); detail.Children.Add(tags);
-        detail.Children.Add(Ui.Row(8, Ui.Button("保存修改", "", () => _ = SaveEdits(entry, meaning.Text, part.Text, tags.Text, Value(state), Value(languageBox)), accent: true), Ui.Button("删除", "", () => _ = Delete(entry))));
+        void TrackEdits()
+        {
+            editing = meaning.Text != (entry["translation"]?.ToString() ?? "") ||
+                part.Text != (entry["partOfSpeech"]?.ToString() ?? "") ||
+                tags.Text != string.Join("，", (entry["tags"] as JsonArray)?.Select(item => item?.ToString()) ?? []) ||
+                Value(state) != (entry["status"]?.ToString() ?? "new") || Value(languageBox) != entryLanguage;
+        }
+        foreach (var field in new[] { meaning, part, tags }) field.TextChanged += (_, _) => TrackEdits();
+        state.SelectionChanged += (_, _) => TrackEdits();
+        languageBox.SelectionChanged += (_, _) => TrackEdits();
+        detail.Children.Add(meaning);
+        var extra = new Expander
+        {
+            Header = "学习状态、词性和标签", Content = Ui.Stack(10, editable, tags),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        detail.Children.Add(extra);
+        detail.Children.Add(Ui.Wrap(6, Ui.Button("保存修改", "", () => _ = SaveEdits(entry, meaning.Text, part.Text, tags.Text, Value(state), Value(languageBox)), accent: true), Ui.Button("删除", "", () => _ = Delete(entry))));
         var review = entry["review"] as JsonObject;
         if (review is not null) detail.Children.Add(Ui.Caption($"下次复习：{DateTimeOffset.FromUnixTimeMilliseconds(review["dueAt"]?.GetValue<long>() ?? 0).LocalDateTime:M月d日} · 已复习 {review["repetitions"]} 次"));
-        var contexts = Ui.Stack(8, Ui.Strong("来源语境"), Ui.Caption("读取中…"));
+        FrameworkElement contextTitle = Ui.Strong("来源语境");
+        if (entry["kind"]?.ToString() != "sentence")
+            contextTitle = Ui.WithAction(contextTitle, Ui.Link("补充例句", async () =>
+            {
+                if (editing) { App.Shell?.Notice("请先保存上方的词条修改。", true); return; }
+                await ExampleEditor.Add(XamlRoot, entry);
+            }));
+        var contexts = Ui.Stack(8, contextTitle, Ui.Caption("读取中…"));
         detail.Children.Add(contexts);
         _ = LoadOccurrences(entry, contexts);
     }
@@ -362,35 +588,71 @@ internal sealed class WordbookPage : AppPage
         var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_OCCURRENCES", ["id"] = entry["id"]?.DeepClone() });
         if (host.Children.Count > 1) host.Children.RemoveAt(1);
         var occurrences = (result["occurrences"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new();
-        if (occurrences.Count == 0) { host.Children.Add(Ui.Body2("这条是直接收藏的，没有来源语境。")); return; }
+        if (result["ok"]?.GetValue<bool>() != true) { host.Children.Add(Ui.Body2(result["error"]?.ToString() ?? "暂时无法读取语境")); return; }
+        if (occurrences.Count == 0) { host.Children.Add(Ui.Body2("还没有原句。划词收藏时会一起保留所在句。")); return; }
         foreach (var occurrence in occurrences)
         {
             var capture = occurrence["capture"] as JsonObject; var sentence = capture?["sentence"]?.ToString() ?? ""; var title = capture?["title"]?.ToString() ?? capture?["url"]?.ToString() ?? "";
             if (capture?["source"]?["kind"]?.ToString() == "desktop") title = $"桌面 · {capture["source"]?["desktop"]?["process"]}" + (title.Length > 0 ? " · " + title : "");
             var time = capture?["time"]?.GetValue<double?>() is { } seconds ? $" · {TimeSpan.FromSeconds(seconds):m\\:ss}" : "";
-            var back = Ui.Link("回到原文", async () => { if (capture is not null) await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REPLAY_SOURCE", ["source"] = capture.DeepClone() }); });
-            host.Children.Add(new Border { Child = Ui.Stack(2, Ui.Text(sentence, 14), Ui.Body2(occurrence["translation"]?.ToString() ?? ""), Ui.Row(6, Ui.Caption(title + time), back)), Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(6), Background = Ui.Subtle });
+            var local = string.Equals(capture?["source"]?["desktop"]?["process"]?.ToString(), "FloWord", StringComparison.OrdinalIgnoreCase);
+            var back = Ui.Link(local ? "查看原句" : "回到原文", async () =>
+            {
+                if (local) App.Shell?.Open("lookup", new LookupPage.LocalSentence(sentence));
+                else if (capture is not null) await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REPLAY_SOURCE", ["source"] = capture.DeepClone() });
+            });
+            var sourceBody = Ui.Stack(6, Ui.Text(sentence, 15));
+            var sentenceMeaning = capture?["translation"]?.ToString() ?? "";
+            var contextual = occurrence["translation"]?.ToString() ?? "";
+            if (sentenceMeaning.Length > 0) sourceBody.Children.Add(Ui.Body2(sentenceMeaning));
+            if (entry["kind"]?.ToString() != "sentence")
+            {
+                var edit = Ui.Link("改本句词义", async () =>
+                {
+                    if (editing) { App.Shell?.Notice("请先保存上方的词条修改。", true); return; }
+                    await ExampleEditor.EditMeaning(XamlRoot, occurrence["id"]!.ToString(), sentence, contextual);
+                });
+                sourceBody.Children.Add(Ui.WithAction(Ui.Caption(contextual.Length > 0 ? $"本句词义  {contextual}" : "本句暂无单独释义"), edit, 6));
+            }
+            sourceBody.Children.Add(Ui.WithAction(Ui.Caption(title + time), back, 6));
+            host.Children.Add(new Border { Child = sourceBody, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(6), Background = Ui.Subtle });
         }
     }
 
     private async Task SaveEdits(JsonObject entry, string meaning, string part, string tagText, string state, string entryLanguage)
     {
         var tags = new JsonArray(tagText.Split(new[] { ',', '，', '、' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().Select(item => (JsonNode)JsonValue.Create(item)!).ToArray());
-        var changes = new JsonObject { ["partOfSpeech"] = part.Trim().Length > 0 ? part.Trim() : "未分类", ["tags"] = tags, ["status"] = state };
-        if (LearningLanguages.Known(entryLanguage) && entryLanguage != LearningLanguages.EntryLanguage(entry)) changes["language"] = entryLanguage;   // 只在改了语言时才发，引擎据此换到对应语言分组
-        var patch = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_BATCH", ["ids"] = new JsonArray(entry["id"]!.DeepClone()), ["patch"] = changes });
-        if (patch["ok"]?.GetValue<bool>() != true) { App.Shell?.Notice(patch["error"]?.ToString() ?? "保存失败", true); return; }
-        if (meaning.Trim() != (entry["translation"]?.ToString() ?? "").Trim())
+        if (saving) return;
+        // 一次提交所有字段。updatedAt 是打开编辑器时的版本号，由引擎在同一事务内检查并递增。
+        var updated = (JsonObject)entry.DeepClone();
+        updated["translation"] = meaning.Trim();
+        updated["partOfSpeech"] = part.Trim().Length > 0 ? part.Trim() : "未分类";
+        updated["tags"] = tags;
+        updated["status"] = state;
+        if (LearningLanguages.Known(entryLanguage)) updated["language"] = entryLanguage;
+        saving = true;
+        try
         {
-            var updated = (JsonObject)entry.DeepClone(); updated["translation"] = meaning.Trim(); updated["updatedAt"] = DateTimeOffset.Now.ToUnixTimeMilliseconds();
-            var saved = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = updated, ["replaceId"] = entry["id"]!.DeepClone() });
-            if (saved["ok"]?.GetValue<bool>() != true) { App.Shell?.Notice(saved["error"]?.ToString() ?? "释义保存失败", true); return; }
+            var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = updated, ["replaceId"] = entry["id"]!.DeepClone(), ["preserveCaptures"] = true });
+            if (result["ok"]?.GetValue<bool>() != true)
+            {
+                App.Shell?.Notice(result["error"]?.ToString() ?? "保存失败，输入已保留", true, "放弃修改并刷新", () => _ = Refresh(keepSelection: true));
+                return;
+            }
+            if (requestedId == entry["id"]?.ToString() && result["entry"] is JsonObject saved)
+            {
+                requestedId = saved["id"]?.ToString();
+                language = LearningLanguages.EntryLanguage(saved);
+            }
+            await Refresh(keepSelection: true);
+            App.Shell?.Notice("已保存", false);
         }
-        App.Shell?.Notice("已保存", false);
+        finally { saving = false; }
     }
 
     private async Task Delete(JsonObject entry)
     {
+        if (requestedId == entry["id"]?.ToString()) ResetFilters();
         var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_DELETE", ["id"] = entry["id"]!.DeepClone() });
         Undo(result, 1);
     }
@@ -407,9 +669,13 @@ internal sealed class WordbookPage : AppPage
     {
         if (result["ok"]?.GetValue<bool>() != true) { App.Shell?.Notice(result["error"]?.ToString() ?? "删除失败", true); return; }
         var token = result["undoToken"]?.ToString();
-        var bar = new InfoBar { IsOpen = true, Severity = InfoBarSeverity.Informational, Message = $"已删除 {count} 条", IsClosable = true };
-        bar.ActionButton = Ui.Button("撤销", "", async () => { await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_UNDO", ["token"] = token }); bar.IsOpen = false; });
-        detail.Children.Insert(0, bar);
+        // 词本刷新会重建详情区，撤销入口放在独立的窗口提示栏。
+        App.Shell?.Notice($"已删除 {count} 条", false, "撤销", async () =>
+        {
+            var restored = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_UNDO", ["token"] = token });
+            var ok = restored["ok"]?.GetValue<bool>() == true;
+            App.Shell?.Notice(ok ? "已恢复" : restored["error"]?.ToString() ?? "撤销失败", !ok);
+        });
     }
 
     private async Task Batch(JsonObject patch)

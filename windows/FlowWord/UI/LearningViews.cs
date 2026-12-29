@@ -90,7 +90,7 @@ internal static partial class LearningViews
         {
             if (start > cursor) Plain(panel, text[cursor..start], size, onWord);
             var spaceAfter = end < text.Length && char.IsWhiteSpace(text[end]);
-            panel.Children.Add(MarkElement(text[start..end], mark, size, onPick, spaceAfter, mark.Text == active));
+            panel.Children.Add(MarkElement(text[start..end], mark, size, onPick ?? onWord, spaceAfter, mark.Text == active));
             cursor = end;
         }
         if (cursor < text.Length) Plain(panel, text[cursor..], size, onWord);
@@ -102,8 +102,8 @@ internal static partial class LearningViews
         foreach (Match part in Regex.Matches(segment, "\\S+|\\s+"))
         {
             if (string.IsNullOrWhiteSpace(part.Value)) { if (panel.Children.LastOrDefault() is FrameworkElement last) last.Margin = new Thickness(0, 0, size * 0.32, 0); continue; }
-            var word = Ui.Text(part.Value, size, FontWeights.SemiBold, wrap: false);
-            var clean = Regex.Match(part.Value, "[A-Za-z]+(?:[-'’][A-Za-z]+)*").Value;
+            var word = Ui.Text(part.Value, size, FontWeights.SemiBold);
+            var clean = Regex.Match(part.Value, @"\p{L}[\p{L}\p{M}\p{Nd}]*(?:[-'’][\p{L}\p{M}\p{Nd}]+)*").Value;
             if (onWord is not null && clean.Length > 0)
             {
                 word.PointerEntered += (_, _) => word.Foreground = Ui.Accent;
@@ -118,7 +118,7 @@ internal static partial class LearningViews
     private static FrameworkElement MarkElement(string text, Mark mark, double size, Action<string>? onPick, bool spaceAfter, bool active)
     {
         var line = mark.State == "known" ? new SolidColorBrush(Colors.Transparent) : mark.State == "unknown" ? UnknownBrush : mark.State == "saved" ? Ui.Accent : MarkBrush;
-        var word = new Border { Child = Ui.Text(text, size, FontWeights.SemiBold, wrap: false), BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 2.5), Padding = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(2), Background = active ? Ui.Subtle : null };
+        var word = new Border { Child = Ui.Text(text, size, FontWeights.SemiBold), BorderBrush = line, BorderThickness = new Thickness(0, 0, 0, 2.5), Padding = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(2), Background = active ? Ui.Subtle : null };
         var gloss = Ui.Text(ShortGloss(mark.Meaning), Math.Max(12, size * 0.58), null, mark.State == "unknown" ? UnknownBrush : Ui.Secondary, wrap: false);
         gloss.HorizontalAlignment = HorizontalAlignment.Center;
         var stack = new StackPanel { Spacing = 1, Margin = new Thickness(0, 0, spaceAfter ? size * 0.32 : 0, 0) };
@@ -129,20 +129,26 @@ internal static partial class LearningViews
     }
 
     // ExpressionCard 表达卡：标题行只放朗读与加入，释义占满整行，下方一行是用法说明与认识 / 不认识
-    public static Grid ExpressionCard(JsonObject expression, string state, bool saved, Func<Task<bool>> onAdd, Action? onAsk = null)
+    public static Grid ExpressionCard(JsonObject expression, string state, bool saved, Func<Task<bool>> onAdd, Action? onAsk = null, string? language = null)
     {
         var text = expression["text"]?.ToString() ?? ""; var meaning = expression["meaning"]?.ToString() ?? ""; var kind = expression["partOfSpeech"]?.ToString() ?? ""; var reason = expression["reason"]?.ToString() ?? "";
         var title = new Grid { ColumnSpacing = 6 };
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var heading = Ui.Row(8, Ui.Strong(text, 15), Ui.Caption(kind)); title.Children.Add(heading);
-        var speak = SpeakButton(text); Grid.SetColumn(speak, 1); title.Children.Add(speak);
+        var heading = Ui.Wrap(8, Ui.Strong(text, 15), Ui.Caption(kind)); title.Children.Add(heading);
+        var speak = SpeakButton(text, language); Grid.SetColumn(speak, 1); title.Children.Add(speak);
         var add = new Button { Padding = new Thickness(8, 4, 10, 4) };
         void Render(bool done) { add.Content = Ui.Row(6, Ui.Icon(done ? "" : "", 14, done ? Ui.Accent : null), Ui.Text(done ? "已加入" : "加入", 13)); }
         Render(saved);
-        Ui.AutomationName(add, "加入单词本 " + text);
-        add.Click += async (_, _) => { add.IsEnabled = false; if (await onAdd()) { Render(true); Motion.Pop(add); } add.IsEnabled = true; };
+        add.IsEnabled = !saved;
+        Ui.AutomationName(add, (saved ? "已加入单词本 " : "加入单词本 ") + text);
+        add.Click += async (_, _) =>
+        {
+            add.IsEnabled = false;
+            if (await onAdd()) { Render(true); Ui.AutomationName(add, "已加入单词本 " + text); Motion.Pop(add); }
+            else add.IsEnabled = true;
+        };
         Grid.SetColumn(add, 2); title.Children.Add(add);
         var reasonText = Ui.Body2(reason); reasonText.Visibility = Visibility.Collapsed;
         var tools = Ui.Row(2);
@@ -207,7 +213,57 @@ internal static class Speech
         catch { return null; }
     }
 
-    public static async void Speak(string text, bool british = false, string? language = null)
+    // ResolveLanguage 优先使用显式传入的合法语言代码；未传时按当前学习语言范围推断，推不出回退英语
+    public static string ResolveLanguage(string text, string? language = null)
+    {
+        if (LearningLanguages.Known(language)) return language!;
+        var enabled = LearningLanguages.Enabled;
+        if (LearningLanguageDetector.EnglishOnly(enabled)) return "en";
+        var detected = LearningLanguageDetector.Detect(text ?? "", enabled, LearningLanguages.Primary, LearningLanguages.Detect);
+        if (LearningLanguages.Known(detected)) return detected!;
+        if (LearningLanguages.Primary == "ja" && !string.IsNullOrWhiteSpace(text) && Regex.IsMatch(text.Trim(), @"^[\u3400-\u9FFF]+$")) return "ja";
+        return "en";
+    }
+
+    // Resolve 解析文本实际会使用的语言及本机是否已安装对应语音（不出声，供按钮提示与测试钩子复用）
+    public static (string Language, bool HasVoice, bool HasBritishVoice) Resolve(string text, string? language = null)
+    {
+        var code = ResolveLanguage(text, language);
+        if (code != "en")
+        {
+            var found = SpeechSynthesizer.AllVoices.Any(item =>
+                item.Language.Equals(code, StringComparison.OrdinalIgnoreCase) ||
+                item.Language.StartsWith(code + "-", StringComparison.OrdinalIgnoreCase));
+            return (code, found, false);
+        }
+        var us = SpeechSynthesizer.AllVoices.Any(item => item.Language.Equals("en-US", StringComparison.OrdinalIgnoreCase)) || FindSapiToken("409") is not null;
+        var gb = SpeechSynthesizer.AllVoices.Any(item => item.Language.Equals("en-GB", StringComparison.OrdinalIgnoreCase)) || FindSapiToken("809") is not null;
+        return ("en", us, gb);
+    }
+
+    private static void NotifyMissingVoice(string message)
+    {
+        Action openSpeech = () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:speech"));
+        App.Shell?.Notice(message, true, "打开语音设置", openSpeech);
+        App.Host.Balloon("没有安装所选朗读语音", message);
+    }
+
+    // 听写只中断本题触发的朗读，不打断其他窗口后来发起的语音
+    public static int ReadForPractice(string text, string language, bool slow)
+    {
+        Speak(text, language: language, slow: slow);
+        return request;
+    }
+
+    public static void StopPractice(int playback)
+    {
+        if (playback == 0 || playback != request) return;
+        request++;
+        player.Pause();
+        try { sapiVoice?.GetType().InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, sapiVoice, ["", 3]); } catch { }
+    }
+
+    public static async void Speak(string text, bool british = false, string? language = null, bool slow = false)
     {
         var current = ++request;
         await gate.WaitAsync();
@@ -216,14 +272,15 @@ internal static class Speech
             if (current != request) return;
             var clipped = text.Length > 1500 ? text[..1500] : text;
             synthesizer ??= new SpeechSynthesizer();
-            var nonEnglish = LearningLanguages.Known(language) && language != "en";
-            var tag = nonEnglish ? language! : british ? "en-GB" : "en-US";
+            var resolved = ResolveLanguage(clipped, language);
+            var nonEnglish = resolved != "en";
+            var tag = nonEnglish ? resolved : british ? "en-GB" : "en-US";
             var voice = SpeechSynthesizer.AllVoices.FirstOrDefault(item => item.Language.Equals(tag, StringComparison.OrdinalIgnoreCase) ||
                 (nonEnglish && item.Language.StartsWith(tag + "-", StringComparison.OrdinalIgnoreCase)));
             if (voice is not null)
             {
                 try { sapiVoice?.GetType().InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, sapiVoice, ["", 3]); } catch { }
-                synthesizer.Voice = voice; synthesizer.Options.SpeakingRate = 0.9;
+                synthesizer.Voice = voice; synthesizer.Options.SpeakingRate = slow ? 0.68 : 0.9;
                 var stream = await synthesizer.SynthesizeTextToStreamAsync(clipped);
                 if (current != request) { stream.Dispose(); return; }
                 player.Source = Windows.Media.Core.MediaSource.CreateFromStream(stream, stream.ContentType);
@@ -232,8 +289,7 @@ internal static class Speech
             }
             if (nonEnglish)
             {
-                var notice = "没有安装 " + LearningLanguages.Find(language).Name + " 语音，可在 Windows 设置里添加";
-                App.Shell?.Notice(notice, true); App.Host.Balloon("没有安装所选朗读语音", notice);
+                NotifyMissingVoice("没有安装 " + LearningLanguages.Find(resolved).Name + " 语音，可在 Windows 设置里添加");
                 return;
             }
             var lcid = british ? "809" : "409";
@@ -241,12 +297,11 @@ internal static class Speech
             {
                 player.Pause();
                 sp.GetType().InvokeMember("Voice", System.Reflection.BindingFlags.SetProperty, null, sp, [token]);
-                sp.GetType().InvokeMember("Rate", System.Reflection.BindingFlags.SetProperty, null, sp, [-1]);
+                sp.GetType().InvokeMember("Rate", System.Reflection.BindingFlags.SetProperty, null, sp, [slow ? -4 : -1]);
                 sp.GetType().InvokeMember("Speak", System.Reflection.BindingFlags.InvokeMethod, null, sp, [clipped, 3]);
                 return;
             }
-            var message = $"请在 Windows 设置 → 时间和语言 → 语音 中添加{(british ? "英国" : "美国")}英语语音。";
-            App.Shell?.Notice(message, true); App.Host.Balloon("没有安装所选朗读语音", message);
+            NotifyMissingVoice($"请在 Windows 设置 → 时间和语言 → 语音 中添加{(british ? "英国" : "美国")}英语语音。");
         }
         catch (Exception error) { App.Shell?.Notice("朗读不可用：" + error.Message, true); }
         finally { gate.Release(); }

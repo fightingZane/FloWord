@@ -16,10 +16,10 @@ internal static class SubtitleLocator
     {
         if (bounds.Width < 20 || bounds.Height < 12) return null;
         var shot = ScreenCapture.Capture(bounds, scale);
-        var lines = (await OcrService.RecognizeLines(shot.Pixels, shot.Width, shot.Height)).Where(line => English(line.Text)).ToList();
+        var lines = (await OcrService.SubtitleLines(shot.Pixels, shot.Width, shot.Height)).Where(line => MatchesLanguage(line.Text)).ToList();
         var chosen = Pick(lines, shot.Width, shot.Height);
         var text = Clean(string.Join(' ', chosen.Select(line => line.Text)));
-        if (!English(text)) return null;
+        if (!MatchesLanguage(text)) return null;
         var box = Union(chosen.Select(line => line.Box));
         var crop = Intersect(new Rect(box.Left - 10, box.Top - 7, box.Width + 20, box.Height + 14), new Rect(0, 0, shot.Width, shot.Height));
         var picture = shot.Crop((int)crop.Left, (int)crop.Top, (int)crop.Width, (int)crop.Height);
@@ -29,8 +29,8 @@ internal static class SubtitleLocator
 
     public static bool SameLine(string first, string second)
     {
-        var left = Regex.Replace(first.ToLowerInvariant(), "[^a-z0-9]", "");
-        var right = Regex.Replace(second.ToLowerInvariant(), "[^a-z0-9]", "");
+        var left = Regex.Replace(first.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
+        var right = Regex.Replace(second.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
         if (left == right) return true;
         var length = Math.Max(left.Length, right.Length);
         if (length == 0 || Math.Abs(left.Length - right.Length) > length * 0.2) return false;
@@ -65,7 +65,7 @@ internal static class SubtitleLocator
         if (area.Width < 20 || area.Height < 12) return null;
 
         var (pixels, width, height) = shot.Crop((int)area.X, (int)area.Y, (int)area.Width, (int)area.Height);
-        var lines = (await OcrService.RecognizeLines(pixels, width, height)).Where(line => English(line.Text)).ToList();
+        var lines = (await OcrService.SubtitleLines(pixels, width, height)).Where(line => MatchesLanguage(line.Text)).ToList();
         // 视频区域内的行优先（字幕画在视频上），视频下方的标题、正文降权
         var inside = video is { } box0 ? new Rect(box0.X - area.X, box0.Y - area.Y, box0.Width, box0.Height) : (Rect?)null;
         var cluster = method == "saved" ? lines : Pick(lines, width, height, inside, center);
@@ -75,10 +75,10 @@ internal static class SubtitleLocator
         var pad = Math.Max(6, cluster.Max(line => line.Box.Height) * 0.45);
         var crop = Intersect(new Rect(area.X + box.X - pad * 1.6, area.Y + box.Y - pad, box.Width + pad * 3.2, box.Height + pad * 2), screen);
         var piece = shot.Crop((int)crop.X, (int)crop.Y, (int)crop.Width, (int)crop.Height);
-        var text = Clean(await OcrService.Best(piece.Pixels, piece.Width, piece.Height, 5000));
+        var text = LearningLanguages.Primary == "en" ? Clean(await OcrService.Best(piece.Pixels, piece.Width, piece.Height, 5000)) : Clean(string.Join(" ", cluster.Select(line => line.Text)));
         LastDebug += $" best=({OcrService.LastReviewDebug})";
-        if (!English(text)) text = Clean(string.Join(" ", cluster.Select(line => line.Text)));
-        if (!English(text)) return null;
+        if (!MatchesLanguage(text)) text = Clean(string.Join(" ", cluster.Select(line => line.Text)));
+        if (!MatchesLanguage(text)) return null;
         var screenBox = new Win32.RECT { Left = shot.Bounds.Left + (int)crop.X, Top = shot.Bounds.Top + (int)crop.Y, Right = shot.Bounds.Left + (int)crop.Right, Bottom = shot.Bounds.Top + (int)crop.Bottom };
         return new Found(text, screenBox, piece.Pixels, piece.Width, piece.Height, method);
     }
@@ -138,6 +138,14 @@ internal static class SubtitleLocator
         return box.Width * box.Height >= win.Width * win.Height * 0.04 && box.Width >= 160 ? box : null;
     }
 
+    public static bool MatchesLanguage(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (LearningLanguageDetector.EnglishOnly(LearningLanguages.Enabled)) return English(text);
+        if (LearningLanguages.Forced == "ja" && Regex.IsMatch(text, @"^[\p{IsCJKUnifiedIdeographs}。、！？\s]+$")) return true;
+        return LearningLanguageDetector.Detect(text, LearningLanguages.Enabled, LearningLanguages.Primary, LearningLanguages.Detect) is not null;
+    }
+
     // English 至少两个英文字母，且英文字母占字母的多数
     public static bool English(string? text)
     {
@@ -151,6 +159,7 @@ internal static class SubtitleLocator
     {
         var value = Regex.Replace(text ?? "", @"\s*\n+\s*", " ");
         value = Regex.Replace(value, @"^\s*[-–—]\s*", "");
+        if (LearningLanguages.Primary != "en") return Regex.Replace(value, @"\s{2,}", " ").Trim();
         // 句首或句中紧贴缩写/英文词的 | / ¦ / l（如 "So | bought more"、"l'm"）在英文字幕里几乎总是大写 I
         value = Regex.Replace(value, @"(?<=^|\s)[|¦l](?=['’](?:m|ve|ll|d)\b)", "I");
         value = Regex.Replace(value, @"(?<=[A-Za-z,.;:!?]\s+)[|¦l](?=\s+[A-Za-z])", "I");

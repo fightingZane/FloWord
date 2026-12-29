@@ -161,7 +161,7 @@ internal static class CodexBridge
         catch { throw new InvalidOperationException("没有找到 Node.js，请先安装 Node.js 与 Codex CLI"); }
         var line = await process!.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
         if (string.IsNullOrWhiteSpace(line) || JsonNode.Parse(line) is not JsonObject local) { var error = await process.StandardError.ReadToEndAsync(); throw new InvalidOperationException(string.IsNullOrWhiteSpace(error) ? "Codex 桥接启动失败" : error.Trim()); }
-        await App.Settings.Merge(new JsonObject { ["authorizedOrigins"] = new JsonArray(((App.Settings.Get("authorizedOrigins") as JsonArray)?.Select(item => item?.ToString()).Append(NetworkProxy.BridgeOrigin).Distinct().Select(item => (JsonNode)JsonValue.Create(item)!) ?? [JsonValue.Create(NetworkProxy.BridgeOrigin)!]).ToArray()) });
+        await App.Settings.Merge(new JsonObject { ["authorizedOrigins"] = new JsonArray(((App.Settings.Get("authorizedOrigins") as JsonArray)?.Select(item => item?.ToString()).Append(NetworkProxy.BridgeOrigin).Distinct().Select(item => (JsonNode)JsonValue.Create(item)!) ?? new JsonNode[] { JsonValue.Create(NetworkProxy.BridgeOrigin)! }).ToArray()) });
         connection = new JsonObject { ["endpoint"] = local["endpoint"]?.DeepClone(), ["token"] = local["token"]?.DeepClone() };
         return connection;
     }

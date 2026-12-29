@@ -15,7 +15,7 @@ internal static class Uia
     private static IUIAutomationTreeWalker? walker;
     private static long busySince;
 
-    public readonly record struct WordHit(string Text, Win32.RECT Box);
+    public readonly record struct WordHit(string Text, Win32.RECT Box, string Context = "", bool Protected = false);
     public sealed record SelectionHit(string Text, string Context = "", bool Protected = false, string Language = "en");
 
     static Uia()
@@ -61,9 +61,23 @@ internal static class Uia
         var range = ranges.GetElement(0);
         var exact = range.GetText(1501);
         if (string.IsNullOrWhiteSpace(exact)) return null;
-        if (SelectionConfigured(exact) is not { } selected) return new SelectionHit("");
-        try { return new SelectionHit(selected.Text, SelectionContext(range, exact, selected.Text, selected.Language), Language: selected.Language); }
-        catch (COMException) { return new SelectionHit(selected.Text, Language: selected.Language); }
+        if (SelectionConfigured(exact) is { } selected)
+        {
+            try { return new SelectionHit(selected.Text, SelectionContext(range, exact, selected.Text, selected.Language), Language: selected.Language); }
+            catch (COMException) { return new SelectionHit(selected.Text, Language: selected.Language); }
+        }
+        // 启用日语时，在带假名的日语句子里划选纯汉字词（如「勉強」）按日语处理，纯中文段落仍忽略
+        var trimmed = Regex.Replace(exact, "\\s+", " ").Trim();
+        if (trimmed.Length is >= 1 and <= 12 && LearningLanguages.Enabled.Contains("ja") && Regex.IsMatch(trimmed, @"^[\u3400-\u9FFF]+$"))
+        {
+            try
+            {
+                var sentence = SelectionContext(range, exact, trimmed, "ja");
+                if (sentence.Length > 0) return new SelectionHit(trimmed, sentence, Language: "ja");
+            }
+            catch (COMException) { }
+        }
+        return new SelectionHit("");
     }, timeout);
 
     // SelectionEnglish 使用与网页划词相同的英文筛选规则
@@ -116,16 +130,28 @@ internal static class Uia
         var result = await Run<Box<WordHit>>(() =>
         {
             var element = automation!.ElementFromPoint(point);
-            var pattern = FindTextPattern(element, 4, out var host); if (pattern is null || IsPassword(host)) return null;
+            if (IsPassword(element)) return new Box<WordHit>(new WordHit("", default, Protected: true));
+            var pattern = FindTextPattern(element, 4, out var host);
+            if (IsPassword(host)) return new Box<WordHit>(new WordHit("", default, Protected: true));
+            if (pattern is null) return null;
             var range = pattern.RangeFromPoint(point); if (range is null) return null;
             range.ExpandToEnclosingUnit(TextUnitWord);
             var raw = range.GetText(80) ?? "";
+            if (Regex.IsMatch(raw, @"[\u00C0-\u024F\u1E00-\u1EFF]")) return null;   // 含欧洲变音符的词留待第二期非英语悬停，不截断成英文片段
             var match = Regex.Match(raw, "[A-Za-z]+(?:[-'’][A-Za-z]+)*"); if (!match.Success || match.Length < 2) return null;
+            var lineContext = "";
+            try
+            {
+                var line = range.Clone();
+                line.ExpandToEnclosingUnit(3);   // TextUnit_Line
+                lineContext = Regex.Replace(line.GetText(300) ?? "", "\\s+", " ").Trim();
+            }
+            catch (COMException) { }
             var rects = range.GetBoundingRectangles();
             for (var i = 0; rects is not null && i + 3 < rects.Length; i += 4)
             {
                 var box = new Win32.RECT { Left = (int)rects[i], Top = (int)rects[i + 1], Right = (int)(rects[i] + rects[i + 2]), Bottom = (int)(rects[i + 1] + rects[i + 3]) };
-                if (point.X >= box.Left - 2 && point.X <= box.Right + 2 && point.Y >= box.Top - 2 && point.Y <= box.Bottom + 2) return new Box<WordHit>(new WordHit(match.Value, box));
+                if (point.X >= box.Left - 2 && point.X <= box.Right + 2 && point.Y >= box.Top - 2 && point.Y <= box.Bottom + 2) return new Box<WordHit>(new WordHit(match.Value, box, lineContext));
             }
             return null;
         }, timeout);

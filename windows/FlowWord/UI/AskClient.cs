@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace FlowWord.UI;
 
 internal sealed record AskTurn(string Question, string Answer);
-internal sealed record AskRequest(string Term, string Context, string Question, IReadOnlyList<AskTurn> History, string Length, bool Fresh);
+internal sealed record AskRequest(string Term, string Context, string Question, IReadOnlyList<AskTurn> History, string Length, bool Fresh, string Language = "en", bool Passage = false);
 internal sealed record AskResult(bool Ok, string Answer, string Summary, bool Cached, bool Streamed, string Model, string Code, string Error, bool Cancelled);
 // AskReadiness 发请求前的预检查结果：Ready 为假时 Code 是 offline / unsupported / unconfigured，Label 是卡片底部显示的服务名
 internal sealed record AskReadiness(bool Ready, string Code, string Message, string Label, bool Streaming);
@@ -21,7 +21,7 @@ internal static class AskClient
     public static async Task<AskReadiness> Check()
     {
         if (Fake) return new(true, "", "", "模拟回答", true);
-        if (!App.Settings.Flag("flowword.onlineTranslation.v1")) return new(false, "offline", "联网翻译没有开启。AI 讲解要把词和所在句发给你配置的 AI 服务。", "", false);
+        if (!App.Settings.Flag("flowword.onlineTranslation.v1")) return new(false, "offline", "联网翻译未开启。继续提问会把当前原文和问题发给你配置的 AI 服务。", "", false);
         var provider = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_PROVIDER_PUBLIC" }, timeoutSeconds: 10);
         var mode = provider["mode"]?.ToString() ?? "off";
         if (mode is not ("cloud" or "codex-cli"))
@@ -50,9 +50,9 @@ internal static class AskClient
         {
             var message = new JsonObject
             {
-                ["type"] = "FLOWWORD_EXPLAIN", ["requestId"] = id, ["term"] = request.Term, ["context"] = request.Context, ["question"] = request.Question,
+                ["type"] = "FLOWWORD_EXPLAIN", ["requestId"] = id, ["term"] = request.Term, ["language"] = request.Language, ["context"] = request.Context, ["question"] = request.Question,
                 ["history"] = new JsonArray(request.History.Select(turn => (JsonNode)new JsonObject { ["question"] = turn.Question, ["answer"] = turn.Answer }).ToArray()),
-                ["length"] = request.Length, ["fresh"] = request.Fresh, ["stream"] = true,
+                ["length"] = request.Length, ["fresh"] = request.Fresh, ["stream"] = true, ["passage"] = request.Passage,
             };
             var reply = App.Engine.Send(message, timeoutSeconds: 120);
             var stopped = Task.Delay(Timeout.Infinite, token);

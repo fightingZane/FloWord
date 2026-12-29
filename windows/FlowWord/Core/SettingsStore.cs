@@ -12,19 +12,30 @@ internal sealed class SettingsStore
     private JsonObject data = new();
     public event Action<JsonObject>? Changed;
 
-    // Load 读取配置，文件损坏时备份后从空配置开始
+    private bool readPending;
+
+    // 短暂占用不等于文件损坏。无法读取时延后合并，防止用空设置覆盖原有资料。
     public void Load()
+    {
+        try { data = ReadSettings(); readPending = false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { readPending = true; }
+        data["flowword.enabled.v1"] ??= true;
+    }
+
+    private static JsonObject ReadSettings()
     {
         try
         {
-            if (File.Exists(AppPaths.SettingsFile) && JsonNode.Parse(File.ReadAllText(AppPaths.SettingsFile)) is JsonObject parsed) data = parsed;
+            return JsonNode.Parse(File.ReadAllText(AppPaths.SettingsFile)) as JsonObject
+                ?? throw new JsonException("配置文件不是对象");
         }
-        catch
+        catch (FileNotFoundException) { return new JsonObject(); }
+        catch (DirectoryNotFoundException) { return new JsonObject(); }
+        catch (JsonException)
         {
-            try { File.Copy(AppPaths.SettingsFile, AppPaths.SettingsFile + ".broken-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); } catch { }
-            data = new JsonObject();
+            File.Copy(AppPaths.SettingsFile, AppPaths.SettingsFile + ".broken-" + DateTime.Now.ToString("yyyyMMddHHmmssfff"));
+            return new JsonObject();
         }
-        data["flowword.enabled.v1"] ??= true;
     }
 
     public JsonObject Snapshot() => (JsonObject)data.DeepClone();
@@ -46,11 +57,23 @@ internal sealed class SettingsStore
         await gate.WaitAsync();
         try
         {
-            foreach (var (key, value) in patch) { if (value is null) data.Remove(key); else data[key] = value.DeepClone(); }
+            if (readPending)
+            {
+                data = ReadSettings();
+                readPending = false;
+                data["flowword.enabled.v1"] ??= true;
+                if (patch["desktopShortcuts"] is JsonObject edits && data["desktopShortcuts"] is JsonObject saved)
+                    foreach (var (key, value) in saved)
+                        if (!edits.ContainsKey(key)) edits[key] = value?.DeepClone();
+            }
+            // 写盘失败时保持内存中的旧值，快捷键注册和持久化配置才能一致。
+            var next = (JsonObject)data.DeepClone();
+            foreach (var (key, value) in patch) { if (value is null) next.Remove(key); else next[key] = value.DeepClone(); }
             Directory.CreateDirectory(AppPaths.DataDir);
             var temp = AppPaths.SettingsFile + ".tmp";
-            await File.WriteAllTextAsync(temp, data.ToJsonString(new JsonSerializerOptions { WriteIndented = false }));
+            await File.WriteAllTextAsync(temp, next.ToJsonString(new JsonSerializerOptions { WriteIndented = false }));
             File.Move(temp, AppPaths.SettingsFile, true);
+            data = next;
         }
         finally { gate.Release(); }
         Changed?.Invoke((JsonObject)patch.DeepClone());

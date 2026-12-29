@@ -23,38 +23,28 @@ internal sealed class VideoPage : AppPage
     {
         NavigationCacheMode = NavigationCacheMode.Enabled;
 
-        root.Children.Add(Ui.Stack(4,
-            Ui.Title("视频字幕"),
-            Ui.Body2("点悬浮球或按快捷键：视频在播时暂停并看懂这一句，视频已暂停时直接继续播放。优先顺序：浏览器扩展 → 本地字幕文件 → 实时辅助字幕 → 画面识别兜底。")));
-
-        liveToggle = Ui.Button("开启听写模式", "\uE90A", async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); }, accent: true);
-        var actions = new WrapPanel { LineSpacing = 8 };
-        foreach (var el in new FrameworkElement[]
-        {
-            liveToggle,
-            Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu()),
-            FeatureOptions.ShortcutLink("toggle-playback", "暂停 / 继续"),
-            FeatureOptions.ShortcutLink("repeat-sentence", "重听本句"),
-        })
-        {
-            el.Margin = new Thickness(0, 0, 8, 0);
-            actions.Children.Add(el);
-        }
-        root.Children.Add(actions);
-
-        root.Children.Add(Ui.Card(Ui.Stack(10, Ui.Strong("四档字幕来源状态", 15), statusCard), 16));
-
-        var switches = Ui.Stack(8);
-        foreach (var row in FeatureOptions.VideoRows(full: false)) switches.Children.Add(row);
-        root.Children.Add(Ui.Stack(8, Ui.Subtitle("常用选项"), switches));
-
-        root.Children.Add(Ui.Stack(8, Ui.Subtitle("最近捕获的字幕句"), recent));
-
-        var more = Ui.Link("全部选项 →", () => App.Shell?.Open("settings", "features:video"));
+        root.Children.Add(Ui.WithAction(Ui.Title("视频字幕"), Theme.Picker()));
+        liveToggle = Ui.Button("开启听写模式", "\uE90A", async () => { await LiveCaptionMode.Toggle(); RefreshStatus(); });
+        var player = FeatureOptions.ShortcutLink("toggle-playback", "暂停 / 继续");
+        var replay = FeatureOptions.ShortcutLink("repeat-sentence", "重听本句");
+        var intro = Ui.Stack(10, Ui.Subtitle("点一下悬浮球，听懂这一句"),
+            Ui.Body2("播放时点一下看字幕和译文，再点继续。点单词可以看它在这句话里的用法。"),
+            Ui.Wrap(8, player, replay));
+        root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 212), 20));
+        var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
+        var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
         Ui.AutomationName(more, "视频字幕全部选项");
-        root.Children.Add(more);
+        root.Children.Add(Ui.Wrap(10, liveToggle, region, more));
+        root.Children.Add(Ui.Stack(8, Ui.Strong("最近字幕", 16), recent));
+        var rows = FeatureOptions.VideoRows(full: false);
+        root.Children.Add(rows[0]);
+        var switches = Ui.Stack(8);
+        foreach (var row in rows.Skip(1)) switches.Children.Add(row);
+        root.Children.Add(Ui.Fold("悬浮球与播放器设置", switches));
+        root.Children.Add(Ui.Fold("字幕来源与连接状态", statusCard));
 
-        Content = Ui.PageScroll(root);
+        Content = Ui.PageScroll(root, 880);
+
 
         bridgeHandler = () => DispatcherQueue?.TryEnqueue(RefreshStatus);
         settingsHandler = patch => { if (patch.ContainsKey("native.subtitle") || patch.ContainsKey("native.subtitleRegions")) DispatcherQueue?.TryEnqueue(RefreshStatus); };

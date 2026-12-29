@@ -83,7 +83,7 @@ internal static class AnkiExport
     }
 
     // AfterSave 只有开启集成才保存截图，开启自动同步时调用与词本一致的导出入口
-    public static async Task AfterSave(JsonObject entry, Func<Task<byte[]?>>? picture = null)
+    public static async Task AfterSave(JsonObject entry, Func<Task<byte[]?>>? picture = null, bool includeStoredPicture = true)
     {
         if (!Enabled || entry["id"]?.ToString() is not { Length: > 0 } id) return;
         await gate.WaitAsync();
@@ -99,7 +99,7 @@ internal static class AnkiExport
             }
             if (Options["auto"]?.GetValue<bool>() == true)
             {
-                var result = await Send(new[] { entry });
+                var result = await Send(new[] { entry }, includeStoredPicture);
                 if (result["ok"]?.GetValue<bool>() != true || result["failed"] is JsonArray { Count: > 0 })
                     App.Host.Balloon("Anki 自动同步", result["error"]?.ToString() ?? result["failed"]?[0]?["error"]?.ToString() ?? "请在单词本重试导出。");
             }
@@ -115,7 +115,7 @@ internal static class AnkiExport
         finally { gate.Release(); }
     }
 
-    private static async Task<JsonObject> Send(IReadOnlyList<JsonObject> entries)
+    private static async Task<JsonObject> Send(IReadOnlyList<JsonObject> entries, bool includeStoredPicture = true)
     {
         if (!Enabled) return new JsonObject { ["ok"] = false, ["error"] = "Anki 集成未开启。可以先导出 CSV，或在设置中开启。" };
         var options = Options;
@@ -128,7 +128,7 @@ internal static class AnkiExport
             {
                 var row = new JsonObject { ["entry"] = entry.DeepClone() };
                 var path = PicturePath(entry["id"]?.ToString() ?? "");
-                if (File.Exists(path) && new FileInfo(path).Length <= ImageLimit) row["picture"] = Convert.ToBase64String(await File.ReadAllBytesAsync(path));
+                if (includeStoredPicture && File.Exists(path) && new FileInfo(path).Length <= ImageLimit) row["picture"] = Convert.ToBase64String(await File.ReadAllBytesAsync(path));
                 rows.Add(row);
             }
             var result = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_ANKI_EXPORT", ["rows"] = rows, ["config"] = config.DeepClone() });

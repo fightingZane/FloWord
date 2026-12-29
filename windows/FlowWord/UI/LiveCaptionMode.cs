@@ -127,7 +127,7 @@ internal static class LiveCaptionMode
             {
                 var raw = await Uia.NamedText(activeWindow, "CaptionsTextBlock");
                 if (run.IsCancellationRequested) break;
-                if (!string.IsNullOrWhiteSpace(raw) && SubtitleLocator.English(raw))
+                if (!string.IsNullOrWhiteSpace(raw) && SubtitleLocator.MatchesLanguage(raw))
                 {
                     if (!original.HasValue && Win32.GetWindowRect(activeWindow, out var bounds))
                     {
@@ -185,7 +185,7 @@ internal static class LiveCaptionMode
         }
         if (lines.Length > 0) visible = lines;
 
-        if (!string.IsNullOrWhiteSpace(trailing) && SubtitleLocator.English(trailing))
+        if (!string.IsNullOrWhiteSpace(trailing) && SubtitleLocator.MatchesLanguage(trailing))
         {
             if (string.IsNullOrEmpty(activePartial) || !trailing.StartsWith(activePartial[..Math.Min(activePartial.Length, 12)], StringComparison.OrdinalIgnoreCase))
                 partialStart = mediaPos;
@@ -221,7 +221,7 @@ internal static class LiveCaptionMode
         var now = DateTimeOffset.UtcNow;
         var list = history.ToList();
         if (!string.IsNullOrWhiteSpace(activePartial)
-            && SubtitleLocator.English(activePartial)
+            && SubtitleLocator.MatchesLanguage(activePartial)
             && activePartial.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 2
             && (now - partialUpdatedAt).TotalSeconds <= 10
             && (list.Count == 0 || !SubtitleLocator.SameLine(list[^1].Text, activePartial)))

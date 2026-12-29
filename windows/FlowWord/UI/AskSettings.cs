@@ -12,9 +12,12 @@ internal static class AskSettings
     {
         var length = FeatureOptions.BoundCombo(AskPresets.Key, () => AskPresets.Length, value => AskPresets.Set("length", value), "回答长度", 190, AskPresets.Lengths);
         var direct = FeatureOptions.BoundToggle(AskPresets.Key, () => AskPresets.Direct, on => AskPresets.Set("direct", on), "点讲解后直接问第一个问题");
+        var word = FeatureOptions.BoundToggle(AskPresets.Key, () => AskPresets.AutoWord,
+            on => AskPresets.Set("autoWordContext", on), "点词自动解析本句");
         var hint = FeatureOptions.BoundToggle(AskPresets.Key, () => AskPresets.UnknownHint, on => AskPresets.Set("unknownHint", on), "词典没收录的术语也提示问 AI");
         return
         [
+            Ui.SettingRow("", "点词自动解析本句", "联网翻译开启且已配置模型时，点击单词会发送该词和所在句，可能消耗额度。关闭后可手动解析。", word),
             PresetEditor(),
             Ui.SettingRow("", "回答长度", "越长越详细，也更慢、更费额度；只影响之后的提问", length),
             Ui.SettingRow("", "点「讲解」后直接问第一个问题", "关闭时先显示常用问题让你挑（默认）；打开后少点一次", direct),

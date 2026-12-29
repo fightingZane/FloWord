@@ -4,6 +4,8 @@ using FlowWord.UI.Pages;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -16,6 +18,9 @@ internal sealed class MainWindow : Window
 {
     private readonly NavigationView nav = new() { PaneDisplayMode = NavigationViewPaneDisplayMode.Auto, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed, IsSettingsVisible = false, OpenPaneLength = 220, CompactModeThresholdWidth = 640, ExpandedModeThresholdWidth = 1000 };
     private readonly Border host = new();
+    private readonly Border atmosphere = new() { IsHitTestVisible = false };
+    private readonly SolidColorBrush darkContent = new(), lightContent = new();
+    private readonly SolidColorBrush navStroke = new();
     private readonly Dictionary<string, AppPage> pages = new();
     private string current = "";
     private readonly InfoBar notice = new() { IsOpen = false, Margin = new Thickness(36, 8, 36, 0), IsClosable = true };
@@ -24,7 +29,13 @@ internal sealed class MainWindow : Window
     private JsonObject? replay;
     private bool quitting, hintedTray;
     private CancellationTokenSource? noticeTimer;
-    public bool Visible => AppWindow.IsVisible;
+    private readonly AutoSuggestBox search = new()
+    {
+        PlaceholderText = "查词或翻译    Ctrl + K", QueryIcon = new SymbolIcon(Symbol.Find), MaxWidth = 460,
+        VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(40, 0, 0, 0),
+    };
+    public new bool Visible => AppWindow.IsVisible;
+    internal ReviewPage? ActiveReview => host.Child as ReviewPage;
     public string? BrowserUrl => BrowserPage.Current?.Url;
     public string? BrowserTitle => BrowserPage.Current?.PageTitle;
 
@@ -40,17 +51,23 @@ internal sealed class MainWindow : Window
         AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(work.Left + Math.Max(0, (work.Width - width) / 2), work.Top + Math.Max(0, (work.Height - height) / 2), Math.Min(width, work.Width), Math.Min(height, work.Height)));
         if (AppWindow.Presenter is OverlappedPresenter presenter) { presenter.PreferredMinimumWidth = (int)(560 * scale); presenter.PreferredMinimumHeight = (int)(480 * scale); }
 
-        // 深色主题的内容区：中性偏冷的深灰，几乎不透出壁纸颜色（默认的半透明层叠在云母上会发棕发灰）；浅色保持系统默认
-        var darkLayer = new ResourceDictionary();
-        darkLayer["NavigationViewContentBackground"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0xF0, 0x1E, 0x20, 0x24));
-        darkLayer["NavigationViewContentGridBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
-        nav.Resources.ThemeDictionaries["Dark"] = darkLayer;
-        nav.Resources.ThemeDictionaries["Light"] = new ResourceDictionary();
-
+        nav.Resources.ThemeDictionaries["Dark"] = new ResourceDictionary
+        {
+            ["NavigationViewContentBackground"] = darkContent,
+            ["NavigationViewContentGridBorderBrush"] = navStroke,
+        };
+        nav.Resources.ThemeDictionaries["Light"] = new ResourceDictionary
+        {
+            ["NavigationViewContentBackground"] = lightContent,
+            ["NavigationViewContentGridBorderBrush"] = navStroke,
+        };
+        PaintWindow();
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Theme.Apply(root);
+        Grid.SetRowSpan(atmosphere, 2);
+        root.Children.Add(atmosphere);
 
         // 标题栏：图标、名称、中间的快速查词框；空白处可拖动窗口
         var titleBar = new Grid { Padding = new Thickness(16, 0, 140, 0), ColumnSpacing = 12 };
@@ -60,12 +77,20 @@ internal sealed class MainWindow : Window
         var logo = new Image { Width = 18, Height = 18, Source = new BitmapImage(new Uri(Path.Combine(AppPaths.WebDir, "icons", "32.png"))), VerticalAlignment = VerticalAlignment.Center };
         titleBar.Children.Add(logo);
         var name = Ui.Text("FloWord", 13, null, null, false); name.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(name, 1); titleBar.Children.Add(name);
-        var search = new AutoSuggestBox { PlaceholderText = "查单词或翻译句子，回车", QueryIcon = new SymbolIcon(Symbol.Find), MaxWidth = 460, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(40, 0, 0, 0) };
         Ui.AutomationName(search, "快速查词或翻译");
         search.QuerySubmitted += (_, args) => { if (!string.IsNullOrWhiteSpace(args.QueryText)) { OpenLookup(args.QueryText.Trim()); search.Text = ""; } };
         Grid.SetColumn(search, 2); titleBar.Children.Add(search);
         root.Children.Add(titleBar);
         SetTitleBar(titleBar);
+        var quickSearch = new KeyboardAccelerator { Key = VirtualKey.K, Modifiers = VirtualKeyModifiers.Control };
+        quickSearch.Invoked += (_, e) =>
+        {
+            e.Handled = true;
+            if (host.Child is HomePage home) home.FocusInput();
+            else if (host.Child is LookupPage lookup) lookup.FocusInput();
+            else search.Focus(FocusState.Programmatic);
+        };
+        root.KeyboardAccelerators.Add(quickSearch);
 
         AddItem("home", "首页", "\uE80F");
         AddHeader("积累");
@@ -153,15 +178,56 @@ internal sealed class MainWindow : Window
             };
             pages[tag] = page;
         }
-        if (current != tag) { host.Child = page; current = tag; Motion.Enter([page], 28, 0, 300); }
+        if (current != tag)
+        {
+            if (notice.ActionButton is null) { noticeTimer?.Cancel(); notice.IsOpen = false; }
+            search.Visibility = page is HomePage or LookupPage ? Visibility.Collapsed : Visibility.Visible;
+            host.Child = page;
+            current = tag;
+            Motion.Enter(new UIElement[] { page }, 14, 0, 200);
+        }
         page.Shown(parameter);
+    }
+
+    private Image? wallpaperImage;
+    internal void AdjustWallpaper()
+    {
+        if (wallpaperImage is not null) wallpaperImage.Opacity = Wallpaper.Opacity;
+    }
+
+    internal void PaintWindow()
+    {
+        var scheme = Theme.Active;
+        darkContent.Color = scheme is null ? Theme.Tint("#1E2024", 240) : Theme.Tint("#0A1424", 46);
+        lightContent.Color = scheme is null ? Theme.Tint("#FFFFFF", 125) : Theme.Tint("#FFFFFF", 44);
+        navStroke.Color = Theme.EffectiveDark ? Theme.Tint("#FFFFFF", 31) : Theme.Tint("#263A51", 24);
+        var backdrop = scheme is null ? new Grid() : Theme.Landscape(scheme);
+        wallpaperImage = Wallpaper.MakeImage();
+        if (wallpaperImage is not null)
+        {
+            backdrop.Background ??= Theme.Paint(Theme.EffectiveDark ? "#151C24" : "#F2F6FA");
+            backdrop.Children.Add(wallpaperImage);
+            if (scheme is null)
+            {
+                darkContent.Color = Theme.Tint("#10161F", 46);
+                lightContent.Color = Theme.Tint("#FFFFFF", 58);
+            }
+        }
+        atmosphere.Child = backdrop;
     }
 
     // RebuildPages 换主题后重建原生页面，让代码里取的颜色跟着变；学习浏览器和 PDF 保留，避免网页重新加载
     public void RebuildPages()
     {
+        PaintWindow();
+        var draft = (host.Child as HomePage)?.Draft;
         foreach (var tag in pages.Keys.Where(tag => tag is not ("browser" or "pdf")).ToList()) pages.Remove(tag);
-        if (current is { } open && !pages.ContainsKey(open)) { current = null; Navigate(open, null); }
+        if (current is { } open && !pages.ContainsKey(open))
+        {
+            current = null;
+            Navigate(open, open == "settings" ? "appearance" : null);
+            if (draft is { Length: > 0 } && host.Child is HomePage home) home.RestoreDraft(draft);
+        }
     }
 
     public void OpenLookup(string text) => Open("lookup", text);
@@ -175,14 +241,17 @@ internal sealed class MainWindow : Window
 
     public JsonObject? TakeReplay() { var value = replay; replay = null; return value; }
 
-    // Notice 在页面顶部显示提示，error 为真用警告样式；5 秒后自动收起
-    public void Notice(string text, bool error)
+    // Notice 在页面顶部显示提示，error 为真用警告样式；可选附带一个操作按钮；5 秒后自动收起
+    public void Notice(string text, bool error, string? actionLabel = null, Action? onAction = null)
     {
         DispatcherQueue.TryEnqueue(async () =>
         {
-            notice.Severity = error ? InfoBarSeverity.Warning : InfoBarSeverity.Success; notice.Message = text; notice.IsOpen = true;
+            notice.Severity = error ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+            notice.Message = text;
+            notice.ActionButton = actionLabel is { Length: > 0 } && onAction is not null ? Ui.Button(actionLabel, null, onAction) : null;
+            notice.IsOpen = true;
             noticeTimer?.Cancel(); var timer = noticeTimer = new CancellationTokenSource();
-            try { await Task.Delay(5000, timer.Token); notice.IsOpen = false; } catch (TaskCanceledException) { }
+            try { await Task.Delay(onAction is null ? 4000 : 8500, timer.Token); notice.IsOpen = false; } catch (TaskCanceledException) { }
         });
     }
 

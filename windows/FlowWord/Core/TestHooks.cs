@@ -5,7 +5,7 @@ namespace FlowWord.Core;
 
 // TestHooks 只在环境变量 FLOWWORD_NATIVE_TEST=1 时启用的自动化测试入口：测试脚本把命令写进数据目录的 test-command.json，
 // 再触发命名事件；结果写回 test-result.json。用来在不移动真实鼠标的情况下验证框选、结果卡与学习浏览器
-internal static class TestHooks
+internal static partial class TestHooks
 {
     public static bool Enabled => Environment.GetEnvironmentVariable("FLOWWORD_NATIVE_TEST") == "1";
     private static string CommandFile => Path.Combine(AppPaths.DataDir, "test-command.json");
@@ -37,7 +37,7 @@ internal static class TestHooks
     private static IntPtr FindWindow(string title)
     {
         var found = IntPtr.Zero;
-        EnumWindows((hwnd, _) => { if (!Win32.IsWindowVisible(hwnd)) return true; var text = new System.Text.StringBuilder(256); GetWindowText(hwnd, text, 256); if (text.ToString() == title || title.StartsWith("FlowWord video") && text.ToString().StartsWith(title)) { found = hwnd; return false; } return true; }, IntPtr.Zero);
+        EnumWindows((hwnd, _) => { if (!Win32.IsWindowVisible(hwnd) || title.StartsWith("FloWord ", StringComparison.Ordinal) && !Win32.IsOwn(hwnd)) return true; var text = new System.Text.StringBuilder(256); GetWindowText(hwnd, text, 256); if (text.ToString() == title || title.StartsWith("FlowWord video") && text.ToString().StartsWith(title)) { found = hwnd; return false; } return true; }, IntPtr.Zero);
         return found;
     }
     private delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
@@ -59,6 +59,7 @@ internal static class TestHooks
     {
         switch (command["type"]?.ToString())
         {
+            case "window-stats": return await WindowStats((bool?)command["collect"] == true);
             case "capture-rect":
                 return await App.Capture.TestCapture((int)command["x"]!, (int)command["y"]!, (int)command["width"]!, (int)command["height"]!);
             case "capture-fixture":
@@ -72,13 +73,27 @@ internal static class TestHooks
                 for (var y = 0; y < fixture.Height; y++)
                     Buffer.BlockCopy(fixture.Pixels, y * fixture.Width * 4, pixels, ((y + margin) * bounds.Width + margin) * 4, fixture.Width * 4);
                 var shot = new ScreenShot(pixels, bounds.Width, bounds.Height, bounds, scale);
-                return await App.Capture.TestCapture(bounds.Left + margin, bounds.Top + margin, fixture.Width, fixture.Height, shot);
+                return await App.Capture.TestCapture(bounds.Left + margin, bounds.Top + margin, fixture.Width, fixture.Height, shot, (bool?)command["measureMotion"] == true, (bool?)command["pin"] == true);
             }
             case "capture-layout":
                 return await App.Capture.TestLayout((int)command["x"]!, (int)command["y"]!);
+            case "word-pointer":
+            case "popup-check":
+            {
+                var popup = command["window"]?.ToString() == "video" ? App.Subtitles.TestView : UI.ResultCard.TestView;
+                if (popup is null) return new JsonObject { ["ok"] = false, ["error"] = "没有可见的测试卡片" };
+                if (command["type"]?.ToString() == "word-pointer") popup.TestWordPointer(command["x"]!.GetValue<double>(), command["y"]!.GetValue<double>());
+                return popup.PopupState();
+            }
             case "result-pin-close": return new JsonObject { ["ok"] = UI.ResultCard.TestPinAndClose() };
             case "engine":
-                return await App.Engine.Send((JsonObject)command["message"]!.DeepClone());
+            {
+                var request = (JsonObject)command["message"]!.DeepClone();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var reply = await App.Engine.Send(request);
+                if ((bool?)command["measure"] == true) reply["engineMs"] = Math.Round(clock.Elapsed.TotalMilliseconds, 2);
+                return reply;
+            }
             case "explain-content-denied":
                 return await HostCommands.Content(null!, new JsonObject { ["type"] = "FLOWWORD_EXPLAIN" }, "https://example.test/") as JsonObject ?? new JsonObject();
             case "selection-language":
@@ -92,6 +107,11 @@ internal static class TestHooks
             }
             case "translation-replay":
                 return await TranslationReplay(command["mode"]?.ToString() ?? "codex-cli", (bool?)command["blocks"] == true, (bool?)command["cancel"] == true);
+            case "review-key":
+                if (App.Shell?.ActiveReview is not { } review || !Enum.TryParse<Windows.System.VirtualKey>(command["key"]?.ToString(), out var reviewKey))
+                    return new JsonObject { ["ok"] = false, ["error"] = "复习页面未打开或按键无效" };
+                await review.HandleKey(reviewKey, (bool?)command["repeat"] == true);
+                return review.TestState();
             case "open":
                 App.Shell?.Open(command["page"]?.ToString() ?? "home", command["parameter"]?.ToString());
                 await Task.Delay(300); return new JsonObject { ["ok"] = true };
@@ -181,6 +201,13 @@ internal static class TestHooks
                 bool ok = true;
                 switch (action)
                 {
+                    case "hold-reinterpretation":
+                        App.Subtitles.TestRecognitionGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        break;
+                    case "release-reinterpretation":
+                        App.Subtitles.TestRecognitionGate?.TrySetResult();
+                        App.Subtitles.TestRecognitionGate = null;
+                        break;
                     case "capture-frame":
                     {
                         var shot = await Load(command["image"]!.ToString());
@@ -237,7 +264,7 @@ internal static class TestHooks
             }
             case "bridge-discover-test":
             {
-                var ids = BrowserBridge.DiscoverExtensionIds([command["root"]!.ToString()]);
+                var ids = BrowserBridge.DiscoverExtensionIds(new[] { command["root"]!.ToString() });
                 return new JsonObject { ["ok"] = true, ["ids"] = new JsonArray(ids.Select(id => (JsonNode)id).ToArray()) };
             }
             case "update-state": { var state = UpdateService.TestState(); state["ok"] = true; return state; }
@@ -260,6 +287,8 @@ internal static class TestHooks
                 if (App.Shell is null) return new JsonObject { ["ok"] = false };
                 var w = (int)command["width"]!;
                 var h = (int)command["height"]!;
+                if (App.Shell.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
+                    presenter.Restore(false);
                 var pos = App.Shell.AppWindow.Position;
                 UI.Ui.Place(App.Shell.AppWindow, new Windows.Graphics.RectInt32(pos.X, pos.Y, w, h));
                 await Task.Delay(250);
@@ -283,6 +312,7 @@ internal static class TestHooks
                     ["goodScore"] = OcrService.Score(good),
                     ["cleanedBad"] = SubtitleLocator.Clean(bad),
                     ["keepCase"] = OcrService.KeepCase(good, bad),
+                    ["reviewedCase"] = OcrService.CheckWordCase(bad, good),
                 };
             }
             case "selection-menu":
@@ -321,6 +351,73 @@ internal static class TestHooks
                 var sapi = new JsonArray(UI.Speech.SapiLanguages().Select(lang => (JsonNode?)JsonValue.Create(lang)).ToArray());
                 return new JsonObject { ["ok"] = true, ["voices"] = voices, ["sapi"] = sapi };
             }
+            case "speak-resolve":
+            {
+                var entryPoint = command["source"]?.ToString() ?? "direct";
+                var text = command["text"]?.ToString() ?? "";
+                string? language = command["language"]?.ToString();
+                if (entryPoint is "wordbook" or "review")
+                {
+                    if (command["entry"] is JsonObject entry)
+                    {
+                        text = entry["text"]?.ToString() ?? text;
+                        language = LearningLanguages.EntryLanguage(entry);
+                    }
+                }
+                else if (entryPoint == "sentence")
+                {
+                    var replyLang = command["replyLanguage"]?.ToString();
+                    var replyText = command["translation"]?.ToString() ?? "测试译文";
+                    var sv = new UI.SentenceView(message =>
+                    {
+                        var type = message["type"]!.ToString();
+                        if (type == "FLOWWORD_PROVIDER_PUBLIC") return Task.FromResult(new JsonObject { ["ok"] = true, ["mode"] = "mymemory" });
+                        if (type == "FLOWWORD_TRANSLATE")
+                        {
+                            var res = new JsonObject { ["ok"] = true, ["translation"] = replyText };
+                            if (replyLang is { Length: > 0 }) res["language"] = replyLang;
+                            return Task.FromResult(res);
+                        }
+                        return Task.FromResult(new JsonObject { ["ok"] = true });
+                    });
+                    var prevOnline = App.Settings.Get("flowword.onlineTranslation.v1");
+                    await App.Settings.Set("flowword.onlineTranslation.v1", true);
+                    try
+                    {
+                        sv.SetText(text, false, "", language);
+                        await sv.Translate();
+                        language = sv.Language;
+                    }
+                    finally { await App.Settings.Set("flowword.onlineTranslation.v1", prevOnline?.DeepClone()); }
+                }
+                else if (entryPoint == "lookup")
+                {
+                    var btn = UI.LearningViews.SpeakButton(text, language);
+                    if (command["replyLanguage"]?.ToString() is { Length: > 0 } replyLang && LearningLanguages.Known(replyLang))
+                        UI.LearningViews.UpdateSpeakButton(btn, text, replyLang);
+                    language = btn.Tag as string;
+                }
+                else if (entryPoint == "ask")
+                {
+                    if (UI.AskCard.Current is { } current && text.Length == 0)
+                    {
+                        text = current.State()["term"]?.ToString() ?? "";
+                        language = current.Language;
+                    }
+                    else language = UI.AskPresets.ResolveTermLanguage(text, language, command["context"]?.ToString());
+                }
+                var (resolved, hasVoice, hasBritish) = UI.Speech.Resolve(text, language);
+                return new JsonObject
+                {
+                    ["ok"] = true,
+                    ["source"] = entryPoint,
+                    ["language"] = resolved,
+                    ["languageName"] = LearningLanguages.Find(resolved).Name,
+                    ["hasVoice"] = hasVoice,
+                    ["hasBritishVoice"] = hasBritish,
+                    ["tooltip"] = UI.LearningViews.SpeakTooltip(text, resolved),
+                };
+            }
             case "subtitle-frames":
             {
                 var first = await Load(command["first"]!.ToString()); var second = command["second"] is null ? null : await Load(command["second"]!.ToString());
@@ -328,11 +425,14 @@ internal static class TestHooks
                 var found = await SubtitleLocator.Locate(first, window, second, null);
                 return new JsonObject { ["ok"] = found is not null, ["text"] = found?.Text, ["method"] = found?.Method, ["box"] = found is null ? null : $"{found.Box.Left},{found.Box.Top},{found.Box.Width}x{found.Box.Height}", ["debug"] = SubtitleLocator.LastDebug };
             }
-            case "select": UI.GlobalText.Selected(new UI.GlobalText.Selection(command["text"]!.ToString(), command["context"]?.ToString() ?? ""), new Win32.POINT { X = (int)command["x"]!, Y = (int)command["y"]! }); await Task.Delay(600); return new JsonObject { ["ok"] = true };
+            case "select":
+                var selectionOrigin = (bool?)command["fixtureSource"] == true ? new DesktopLearningSource("fixture", "Reading sample", "selection") : null;
+                UI.GlobalText.Selected(new UI.GlobalText.Selection(command["text"]!.ToString(), command["context"]?.ToString() ?? "", default, command["language"]?.ToString(), selectionOrigin), new Win32.POINT { X = (int)command["x"]!, Y = (int)command["y"]! });
+                await Task.Delay(600); return new JsonObject { ["ok"] = true, ["bar"] = UI.GlobalText.State() };
             case "bar-translate": UI.GlobalText.TestClick("translate"); await Task.Delay(1500); return new JsonObject { ["ok"] = true };
             // AI 讲解卡：bar-ask 等同在划词工具条点「讲解」；explain-ask 点选项（preset 为选项 id）或输入问题；explain-state 读每轮问答与增量次数
             case "bar-ask": UI.GlobalText.TestAsk(); await Task.Delay(400); return UI.AskCard.TestState();
-            case "explain-open": UI.AskCard.TestOpen(command["term"]!.ToString(), command["context"]?.ToString() ?? "", new Win32.POINT { X = (int)command["x"]!, Y = (int)command["y"]! }); await Task.Delay(400); return UI.AskCard.TestState();
+            case "explain-open": UI.AskCard.TestOpen(command["term"]!.ToString(), command["context"]?.ToString() ?? "", new Win32.POINT { X = (int)command["x"]!, Y = (int)command["y"]! }, command["language"]?.ToString()); await Task.Delay(400); return UI.AskCard.TestState();
             case "explain-ask":
             {
                 if (UI.AskCard.Current is not { } view) return new JsonObject { ["ok"] = false, ["error"] = "讲解卡没有打开" };
@@ -377,8 +477,8 @@ internal static class TestHooks
             case "outside-click": UI.GlobalText.TestDown(new Win32.POINT { X = (int)command["x"]!, Y = (int)command["y"]! }); await Task.Delay(400); return new JsonObject { ["ok"] = true };
             case "hover-show":
             {
-                UI.GlobalText.TestHover(command["word"]!.ToString(), new Win32.RECT { Left = (int)command["x"]!, Top = (int)command["y"]!, Right = (int)command["x"]! + 80, Bottom = (int)command["y"]! + 24 });
-                await Task.Delay(700); return new JsonObject { ["ok"] = true };
+                UI.GlobalText.TestHover(command["word"]!.ToString(), new Win32.RECT { Left = (int)command["x"]!, Top = (int)command["y"]!, Right = (int)command["x"]! + 80, Bottom = (int)command["y"]! + 24 }, command["context"]?.ToString() ?? "");
+                await Task.Delay(700); return new JsonObject { ["ok"] = true, ["popup"] = UI.GlobalText.State()["popup"]?.DeepClone() };
             }
             case "window":
             {

@@ -195,8 +195,16 @@ internal static partial class Win32
 
     private delegate IntPtr SubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr context);
     private static readonly SubclassProc FullClientProc = HandleFullClient;
+    private static readonly SubclassProc EraseBgProc = HandleEraseBg;
+    private static readonly Dictionary<IntPtr, IntPtr> CardBrushes = new();
+    private const int WM_ERASEBKGND = 0x0014, GCLP_HBRBACKGROUND = -10;
     [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hwnd, SubclassProc callback, UIntPtr id, UIntPtr context);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("gdi32.dll")] private static extern IntPtr CreateSolidBrush(uint color);
+    [DllImport("user32.dll")] private static extern int FillRect(IntPtr hdc, ref RECT rect, IntPtr brush);
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] private static extern IntPtr SetClassLongPtr(IntPtr hwnd, int index, IntPtr value);
+    private delegate bool EnumChildProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc proc, IntPtr lParam);
 
     // FillClient 将整块无边框窗口交给 XAML 布局，清除 WinUI 窗口残留的非客户区
     public static void FillClient(IntPtr hwnd)
@@ -208,6 +216,36 @@ internal static partial class Win32
     // HandleFullClient 在计算客户区时保留系统给出的完整窗口矩形
     private static IntPtr HandleFullClient(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr context)
         => message == 0x0083 ? IntPtr.Zero : DefSubclassProc(hwnd, message, wParam, lParam);
+
+    // SetCardBackground 为浮动卡窗口（及内部 XAML 子窗口）设置与卡片底色一致的背景刷，避免窗口长高瞬间露白或露黑
+    public static void SetCardBackground(IntPtr hwnd, bool dark)
+    {
+        var color = dark ? 0x00202020u : 0x00F3F3F3u;
+        var brush = CreateSolidBrush(color);
+        if (brush == IntPtr.Zero) return;
+        IntPtr old = IntPtr.Zero;
+        if (CardBrushes.TryGetValue(hwnd, out var prev)) old = prev;
+        CardBrushes[hwnd] = brush;
+        ApplyBrush(hwnd, brush);
+        EnumChildWindows(hwnd, (child, _) => { CardBrushes[child] = brush; ApplyBrush(child, brush); return true; }, IntPtr.Zero);
+        if (old != IntPtr.Zero) DeleteObject(old);
+
+        static void ApplyBrush(IntPtr target, IntPtr hbr)
+        {
+            SetClassLongPtr(target, GCLP_HBRBACKGROUND, hbr);
+            SetWindowSubclass(target, EraseBgProc, new UIntPtr(2), UIntPtr.Zero);
+        }
+    }
+
+    private static IntPtr HandleEraseBg(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr context)
+    {
+        if (message == WM_ERASEBKGND && CardBrushes.TryGetValue(hwnd, out var brush) && brush != IntPtr.Zero && GetClientRect(hwnd, out var rect))
+        {
+            FillRect(wParam, ref rect, brush);
+            return new IntPtr(1);
+        }
+        return DefSubclassProc(hwnd, message, wParam, lParam);
+    }
 
     // CursorMonitor 返回光标所在显示器的物理像素边界、工作区与缩放比例
     public static (RECT Bounds, RECT Work, double Scale) CursorMonitor()

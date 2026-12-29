@@ -20,7 +20,7 @@ internal sealed class LanguageSettings
         IsClosable = false,
         Severity = InfoBarSeverity.Informational,
         Title = "英语以外的语言",
-        Message = "翻译、重点表达和句子结构要开启联网翻译，用云端模型或本机 Codex CLI（MyMemory 只给整句译文）。离线词典只有英语：其他语言悬浮查词先显示单词本里的释义，没收藏过的词点「查词」联网查。截图识别和朗读要 Windows 装好对应语言包。",
+        Message = "框选和字幕卡可以直接切换原文与译文语言，选择会同步到这里。七门语言均有本机识别数据，只有英语提供离线词典。翻译、例句和问答需要对应服务，朗读需要 Windows 语音。",
     };
     private bool syncing;
 
@@ -104,6 +104,16 @@ internal sealed class LanguageSettings
         grid.Children.Add(box);
         Grid.SetColumn(badge, 1); grid.Children.Add(badge);
         Grid.SetColumn(chips, 3); grid.Children.Add(chips);
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.SizeChanged += (_, args) =>
+        {
+            var narrow = args.NewSize.Width < 570;
+            Grid.SetColumn(chips, narrow ? 0 : 3);
+            Grid.SetColumnSpan(chips, narrow ? 4 : 1);
+            Grid.SetRow(chips, narrow ? 1 : 0);
+            chips.Margin = narrow ? new Thickness(0, 0, 0, 6) : new Thickness(0);
+        };
         return new Border { Child = grid, Padding = new Thickness(12, 2, 12, 2), CornerRadius = new CornerRadius(6), Background = Ui.Subtle };
     }
 

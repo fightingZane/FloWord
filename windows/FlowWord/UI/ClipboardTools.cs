@@ -31,10 +31,10 @@ internal static class ClipboardTools
         {
             var data = Clipboard.GetContent();
             if (!data.Contains(StandardDataFormats.Text)) return;
-            var text = Uia.SelectionConfigured(await data.GetTextAsync())?.Text;
-            if (text is null || sequence != Win32.GetClipboardSequenceNumber() || ClipboardGrab.IgnoreNotification || !App.Settings.Flag(AutoCopy) || GlobalText.Paused) return;
+            var picked = Uia.SelectionConfigured(await data.GetTextAsync());
+            if (picked is not { } selected || sequence != Win32.GetClipboardSequenceNumber() || ClipboardGrab.IgnoreNotification || !App.Settings.Flag(AutoCopy) || GlobalText.Paused) return;
             Win32.GetCursorPos(out var point);
-            GlobalText.Selected(new GlobalText.Selection(text), point, toolbarOnly: true);
+            GlobalText.Selected(new GlobalText.Selection(selected.Text, Language: selected.Language), point, toolbarOnly: true);
         }
         catch (Exception error) { App.Log(error); }
     }
@@ -49,8 +49,8 @@ internal static class ClipboardTools
         {
             var data = Clipboard.GetContent();
             var englishOnly = LearningLanguageDetector.EnglishOnly(LearningLanguages.Enabled);
-            var text = data.Contains(StandardDataFormats.Text) ? Uia.SelectionConfigured(await data.GetTextAsync())?.Text : null;
-            if (text is null && data.Contains(StandardDataFormats.Bitmap))
+            var selected = data.Contains(StandardDataFormats.Text) ? Uia.SelectionConfigured(await data.GetTextAsync()) : null;
+            if (selected is null && data.Contains(StandardDataFormats.Bitmap))
             {
                 using var stream = await (await data.GetBitmapAsync()).OpenReadAsync();
                 var decoder = await BitmapDecoder.CreateAsync(stream);
@@ -61,10 +61,10 @@ internal static class ClipboardTools
                 image.CopyToBuffer(pixels.AsBuffer());
                 var recognized = englishOnly ? await OcrService.Best(pixels, image.PixelWidth, image.PixelHeight)
                     : (await OcrService.RecognizeConfigured(pixels, image.PixelWidth, image.PixelHeight)).Text;
-                text = Uia.SelectionConfigured(recognized)?.Text;
+                selected = Uia.SelectionConfigured(recognized);
             }
-            if (text is null) { App.Host.Balloon("剪贴板翻译", englishOnly ? "请先复制一段英文或包含英文的图片（识别后最多 1500 字）。" : "请先复制学习语言范围内的文字或图片（识别后最多 1500 字）。"); return; }
-            GlobalText.OpenCard(text, point, true);
+            if (selected is not { } picked) { App.Host.Balloon("剪贴板翻译", englishOnly ? "请先复制一段英文或包含英文的图片（识别后最多 1500 字）。" : "请先复制学习语言范围内的文字或图片（识别后最多 1500 字）。"); return; }
+            GlobalText.OpenCard(new GlobalText.Selection(picked.Text, Language: picked.Language), point, true);
         }
         catch (InvalidOperationException error) when (error.Message.StartsWith("没有装 ", StringComparison.Ordinal)) { App.Host.Balloon("剪贴板翻译", error.Message); }
         catch (Exception error) { App.Log(error); App.Host.Balloon("剪贴板翻译", "无法读取剪贴板，请重试。"); }

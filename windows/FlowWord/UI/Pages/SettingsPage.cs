@@ -70,7 +70,7 @@ internal sealed class SettingsPage : AppPage
 
         // 3. 快捷键
         Category("hotkeys", "快捷键");
-        Section("全局快捷键", "关闭主窗口后在任何地方都能用。点输入框后直接按下新的组合键（需含 Ctrl 或 Alt）。");
+        Section("全局快捷键", "点按键框直接录制，或点右侧按钮自选。支持 F1 等单键、Shift 和组合键。");
         foreach (var (action, label, description) in new[]
         {
             ("capture", "框选屏幕翻译", "冻结当前屏幕，框选后识别并翻译"),
@@ -102,14 +102,13 @@ internal sealed class SettingsPage : AppPage
 
         // 5. 外观
         Category("appearance", "外观");
-        Section("外观", "");
-        var theme = FeatureOptions.BoundCombo(
-            "native.theme",
-            () => App.Settings.Text("native.theme") switch { "light" => "light", "dark" => "dark", _ => "system" },
-            async value => { await App.Settings.Set("native.theme", value); App.ApplyTheme(); },
-            "主题", 160,
-            ("system", "跟随系统"), ("light", "浅色"), ("dark", "深色"));
-        Add(Ui.SettingRow("\uE790", "主题", "主窗口、结果卡和悬浮球菜单", theme));
+        Section("外观", "任选一种配色，点击即可切换。自定义背景会保留。");
+        var palette = Theme.Palette();
+        Add(palette);
+        var background = Wallpaper.Editor();
+        Add(background);
+        keywords[background] = "壁纸 图片 导入背景 自定义背景 可见度 恢复主题背景";
+        keywords[palette] = "外观 换肤 主题 配色 渐变 深色 浅色 跟随系统 " + Theme.SearchTerms;
 
         // 6. 数据
         Category("data", "数据");
@@ -129,7 +128,7 @@ internal sealed class SettingsPage : AppPage
             "更新方式", 160,
             ("auto", "自动更新"), ("manual", "手动更新"));
         Add(Ui.SettingRow("", "更新方式", "自动：后台定期检查并下载，退出或下次启动时安装。手动：只在点「检查更新」时联网，装不装由你决定", updateMode));
-        Add(Ui.SettingRow("", "关于", $"FloWord 原生版 {UpdateService.Current} · WinUI 3", Ui.Button("重看新手引导", null, () => _ = Onboarding.Show(XamlRoot))));
+        Add(Ui.SettingRow("", "关于", $"FloWord 原生版 {UpdateService.Current} · WinUI 3 · 构建 {typeof(SettingsPage).Module.ModuleVersionId.ToString("N")[..8]}", Ui.Button("重看新手引导", null, () => _ = Onboarding.Show(XamlRoot))));
         Add(Ui.Caption("检查更新只访问 GitHub 上的 FloWord 发布页，不发送任何学习数据。安装包下载后核对 SHA-256 校验值，安装前备份当前版本，替换失败会自动还原。"));
         Loaded += (_, _) => { UpdateService.Changed += RefreshUpdate; RefreshUpdate(); };
         Unloaded += (_, _) => UpdateService.Changed -= RefreshUpdate;
@@ -245,7 +244,7 @@ internal sealed class SettingsPage : AppPage
             if (search.Text.Length > 0) search.Text = "";
             Filter("");
             body?.ChangeView(null, 0, null, true);
-            if (categories.FirstOrDefault(item => item.Key == key).Panel is { } panel) Motion.Enter([panel], 8, 0, 200);
+            if (categories.FirstOrDefault(item => item.Key == key).Panel is { } panel) Motion.Enter(new UIElement[] { panel }, 8, 0, 200);
         };
         var barScroll = new ScrollViewer { Content = bar, HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(-12, 0, 0, 0) };
         var header = Ui.Stack(10, titleRow, barScroll);
@@ -423,27 +422,7 @@ internal sealed class SettingsPage : AppPage
         return head;
     }
 
-    private static FrameworkElement HotkeyEditor(string action)
-    {
-        var box = new TextBox { Text = string.Join(" + ", Hotkeys.Display(App.Hotkeys.Shortcut(action))), IsReadOnly = true, MinWidth = 200 };
-        Ui.AutomationName(box, "快捷键 " + action);
-        box.PreviewKeyDown += async (_, args) =>
-        {
-            if (args.Key is Windows.System.VirtualKey.Tab or Windows.System.VirtualKey.Escape) return;
-            args.Handled = true;
-            var parts = new List<string>();
-            bool Down(Windows.System.VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-            if (Down(Windows.System.VirtualKey.Control)) parts.Add("Control"); if (Down(Windows.System.VirtualKey.Menu)) parts.Add("Alt"); if (Down(Windows.System.VirtualKey.Shift)) parts.Add("Shift");
-            var key = args.Key.ToString();
-            if (args.Key is Windows.System.VirtualKey.Control or Windows.System.VirtualKey.Menu or Windows.System.VirtualKey.Shift or Windows.System.VirtualKey.LeftWindows) return;
-            if (key.StartsWith("Number") && key.Length == 7) key = key[6..];
-            parts.Add(key);
-            var combo = string.Join("+", parts);
-            try { var saved = await App.Hotkeys.Change(action, combo); box.Text = string.Join(" + ", Hotkeys.Display(saved)); App.Shell?.Notice("快捷键已更新为 " + box.Text, false); }
-            catch (Exception error) { box.Text = string.Join(" + ", Hotkeys.Display(App.Hotkeys.Shortcut(action))); App.Shell?.Notice(error.Message, true); }
-        };
-        return box;
-    }
+    private static FrameworkElement HotkeyEditor(string action) => ShortcutEditor.Create(action);
 
     private async Task LoadProvider()
     {

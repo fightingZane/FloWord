@@ -57,6 +57,22 @@ function FindToggle($root, $name, $timeout = 10) {
   while ((Get-Date) -lt $deadline) { $e = $root.FindFirst($T::Descendants, $cond); if ($e) { return $e }; Start-Sleep -Milliseconds 200 }
   throw "找不到开关元素：$name"
 }
+# 一次点击后同时等候界面和隔离设置落盘，避免 UI 线程繁忙时把 300ms 超时当成业务失败
+function Wait-SelectionToggle($root, $expectedState) {
+  $elapsed = [Diagnostics.Stopwatch]::StartNew()
+  $expected = $expectedState -eq [System.Windows.Automation.ToggleState]::On
+  do {
+    $control = FindToggle $root '划词翻译' 2
+    $actual = $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+    $saved = (Get-Content -LiteralPath (Join-Path $Data 'settings.json') -Raw -Encoding UTF8 | ConvertFrom-Json).'native.text'.selection
+    if ($actual -eq $expectedState -and $null -ne $saved -and $saved -eq $expected) {
+      Write-Host "划词开关界面与存储一致 $expectedState ($($elapsed.ElapsedMilliseconds) ms)"
+      return $actual
+    }
+    Start-Sleep -Milliseconds 75
+  } while ($elapsed.ElapsedMilliseconds -lt 4000)
+  throw "划词开关未同步，期望 $expectedState，界面 $actual，写入 $saved"
+}
 function Window($process, $title, $timeout = 15) { $deadline = (Get-Date).AddSeconds($timeout); while ((Get-Date) -lt $deadline) { $w = $A::RootElement.FindAll($T::Children, (New-Object $C($A::ProcessIdProperty, $process.Id))) | Where-Object { $_.Current.Name -eq $title } | Select-Object -First 1; if ($w) { return $w }; Start-Sleep -Milliseconds 200 }; throw "找不到窗口：$title" }
 function Hook($command, $timeout = 40) {
   $result = Join-Path $Data 'test-result.json'; Remove-Item $result -ErrorAction SilentlyContinue
@@ -121,8 +137,9 @@ try {
   $null = Find $main '屏幕取词全部选项' 10
   $screenToggle = FindToggle $main '划词翻译' 10
   $beforeState = $screenToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
-  $screenToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 300
-  $afterScreenState = $screenToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState
+  $expectedState = if ($beforeState -eq [System.Windows.Automation.ToggleState]::On) { [System.Windows.Automation.ToggleState]::Off } else { [System.Windows.Automation.ToggleState]::On }
+  $screenToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  $afterScreenState = Wait-SelectionToggle $main $expectedState
   if ($afterScreenState -eq $beforeState) { throw '屏幕取词页划词开关未切换' }
   [Shot]::Save($h, "$Out\screen-page.png") | Out-Null
 
@@ -134,7 +151,8 @@ try {
   $null = Find $main '长文默认显示方式' 10
   $settingsToggle = FindToggle $main '划词翻译' 10
   if ($settingsToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne $afterScreenState) { throw '设置页「功能选项」与「屏幕取词」开关未同步' }
-  $settingsToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 300
+  $settingsToggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  [void](Wait-SelectionToggle $main $beforeState)
   [Shot]::Save($h, "$Out\settings-features.png") | Out-Null
   [void](Hook @{ type = 'open'; page = 'screen' }); Start-Sleep -Milliseconds 400
   $screenToggle2 = FindToggle $main '划词翻译' 10
@@ -202,7 +220,8 @@ try {
   [void](Hook @{ type = 'settings'; patch = @{ 'flowword.language.v1' = $null } })
   'PASS 学习语言范围：保留范围内英语 OCR 回退'
   $cases.Add('学习语言范围：保留范围内英语 OCR 回退')
-  $capture = Hook @{ type = 'capture-fixture'; image = $captureFixture } 60
+  # 测试运行时用户可能在其他应用工作。先固定这张夹具卡，再实际操作取消钉住、重新钉住和关闭。
+  $capture = Hook @{ type = 'capture-fixture'; image = $captureFixture; pin = $true } 60
   "capture: grab=$($capture.grabMs)ms overlay=$($capture.overlayMs)ms card=$($capture.cardMs)ms ocr=$($capture.ocrMs)ms bounds=$($capture.cardBounds) overlayOpen=$($capture.overlayOpen)"
   "ocr text: $($capture.text)"
   if (-not $capture.ok -or $capture.text -notmatch 'thermal design') { throw "识别文字不对：$($capture.text)" }
@@ -215,6 +234,8 @@ try {
     if (-not (Hook @{ type = 'result-pin-close' }).ok) { throw '结果卡钉住或关闭失败' }
     $cases.Add('结果卡：锁屏下通过原生入口验证钉住与关闭')
   } else {
+    $unpin = Find $card '取消钉住结果卡' 5
+    $unpin.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     $pin = Find $card '钉住结果卡' 5; ($pin.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)).Toggle(); Start-Sleep -Milliseconds 300
     $null = Find $card '取消钉住结果卡' 5
     ($(Find $card '关闭结果卡' 5).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)).Invoke(); Start-Sleep -Milliseconds 500

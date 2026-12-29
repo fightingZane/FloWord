@@ -20,7 +20,7 @@ internal static class AskCard
     public static AskView? Current => cards.LastOrDefault(item => item.Card.IsOpen).View;
 
     // Open 在 anchor（物理像素）旁打开讲解卡：beside 为真时放在参照窗口左右（从卡片里打开时不挡住原卡），否则放在下方
-    public static void Open(string term, string context, Win32.RECT anchor, bool beside = false, DesktopLearningSource? source = null)
+    public static void Open(string term, string context, Win32.RECT anchor, bool beside = false, DesktopLearningSource? source = null, string? language = null)
     {
         term = CleanTerm(term);
         if (term.Length == 0) return;
@@ -31,34 +31,35 @@ internal static class AskCard
             if (cards.Count >= 4) { slot = cards[0]; cards.RemoveAt(0); cards.Add(slot); slot.Card.SetPinned(false); }
             else slot = Create();
         }
-        slot.View.Open(term, context, source);
+        slot.View.Open(term, context, source, language);
         slot.Card.Present(term, "AI 讲解", anchor, beside, CardWidth);
         if (AskPresets.Direct && AskPresets.Enabled.FirstOrDefault() is { } first) _ = slot.View.AskPreset(first);
     }
 
     // OpenFrom 从 host 所在的卡片里打开：放在那张卡旁边；host 在主窗口里时放在鼠标下方
-    public static void OpenFrom(FrameworkElement host, string term, string context, DesktopLearningSource? source = null)
+    public static void OpenFrom(FrameworkElement host, string term, string context, DesktopLearningSource? source = null, string? language = null)
     {
         Win32.GetCursorPos(out var cursor);
         var hwnd = WindowOf(host);
-        if (hwnd != IntPtr.Zero && hwnd != App.ShellHandle && Win32.GetWindowRect(hwnd, out var rect)) Open(term, context, rect, true, source);
-        else Open(term, context, new Win32.RECT { Left = cursor.X, Top = cursor.Y, Right = cursor.X + 1, Bottom = cursor.Y + 1 }, false, source);
+        if (hwnd != IntPtr.Zero && hwnd != App.ShellHandle && Win32.GetWindowRect(hwnd, out var rect)) Open(term, context, rect, true, source, language);
+        else Open(term, context, new Win32.RECT { Left = cursor.X, Top = cursor.Y, Right = cursor.X + 1, Bottom = cursor.Y + 1 }, false, source, language);
     }
 
     // Inline 查词页内嵌的讲解区：选项、输入框和回答直接排在页面里，不弹窗
-    public static FrameworkElement Inline(string term, string context = "")
+    public static FrameworkElement Inline(string term, string context = "", string? language = null)
     {
         var view = new AskView(inline: true);
-        view.Open(CleanTerm(term), context, null);
-        return view.InlineElement!;
+        view.Open(CleanTerm(term), context, null, language);
+        view.InlineElement!.Unloaded += (_, _) => view.Cancel();
+        return view.InlineElement;
     }
 
     private static (FloatingCard Card, AskView View) Create()
     {
         var view = new AskView();
         var card = new FloatingCard(view, true, null, "讲解") { MaxHeightRatio = 0.6 };
-        // 跟随规则（方便边生成边读）：新回答短于可见区时滚到底；长过可见区后把这条回答的开头停在顶部，不再往下追。
-        // 你自己往上或往下翻过之后就不再自动滚动，下一次提问时恢复
+        // 跟随规则（方便边生成边读）：卡片长到最高前不滚，保证原句行不跳出视野；
+        // 长到最高后，新回答短于可见区时滚到底，长过可见区后把这条回答的开头停在顶部。手动翻动后暂停跟随，下一次提问恢复
         var follow = true; var target = -1d;
         card.Scroller.ViewChanged += (_, args) =>
         {
@@ -73,6 +74,13 @@ internal static class AskCard
         {
             var scroller = card.Scroller;
             if (!card.IsOpen || scroller.Content is not UIElement content) return;
+            card.Fit();
+            if (!card.AtMaxHeight)
+            {
+                target = 0;
+                if (scroller.VerticalOffset > 1) scroller.ChangeView(null, 0, null, true);
+                return;
+            }
             scroller.UpdateLayout();
             double top;
             try { top = host.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y; }
@@ -148,13 +156,21 @@ internal static class AskCard
     }
 
     // —— 测试 ——
-    public static void TestOpen(string term, string context, Win32.POINT at) => Open(term, context, new Win32.RECT { Left = at.X, Top = at.Y, Right = at.X + 1, Bottom = at.Y + 1 });
+    public static void TestOpen(string term, string context, Win32.POINT at, string? language = null) => Open(term, context, new Win32.RECT { Left = at.X, Top = at.Y, Right = at.X + 1, Bottom = at.Y + 1 }, false, null, language);
     public static void TestClose() { foreach (var (card, _) in cards) if (card.IsOpen) card.Dismiss(); }
     public static JsonObject TestState()
     {
         var open = cards.Where(item => item.Card.IsOpen).ToList();
         var state = new JsonObject { ["ok"] = true, ["open"] = open.Count, ["pinned"] = open.Count(item => item.Card.Pinned) };
-        if (Current is { } view) foreach (var (key, value) in view.State()) state[key] = value?.DeepClone();
+        if (open.LastOrDefault() is { Card: not null } slot)
+        {
+            var bounds = slot.Card.Bounds;
+            state["height"] = bounds.Height;
+            state["atMaxHeight"] = slot.Card.AtMaxHeight;
+            state["scrollOffset"] = slot.Card.Scroller.VerticalOffset;
+            state["contextVisible"] = slot.Card.Scroller.VerticalOffset <= 4;
+            foreach (var (key, value) in slot.View.State()) state[key] = value?.DeepClone();
+        }
         return state;
     }
 }
@@ -170,16 +186,28 @@ internal sealed class AskView : ICardContent
     public event Action<FrameworkElement>? Asked;
     public bool Editing => false;
     public bool Busy => turns.Any(turn => turn.Status is "waiting" or "streaming");
+    bool ICardContent.Growing => Busy;
+    public string Language => language;
     public FrameworkElement? InlineElement { get; }
 
-    private readonly bool inline;
+    private readonly bool inline, passage;
+    private static readonly AskPresets.Preset[] ReadingPrompts =
+    [
+        new("meaning", "讲懂这句", "结合这段原文，用简明中文解释作者在说什么，说明容易误解的细节。", true),
+        new("grammar", "拆解语法", "拆解原文的句子主干、修饰关系和最有用的一处语法。", true),
+        new("phrases", "重点表达", "从原文里选出最值得学习的两个表达，分别说明这里的含义和常用搭配。", true),
+        new("rewrite", "换个说法", "用原文语言把这段内容改写成自然、简单的说法，并说明差别。", true),
+    ];
+    private IReadOnlyList<AskPresets.Preset> Questions => passage ? ReadingPrompts : AskPresets.Enabled;
+    public void FocusQuestion() => input.Focus(FocusState.Programmatic);
+    public string Draft { get => input.Text; set => input.Text = value; }
     private readonly List<Turn> turns = new();
     private readonly WrapPanel chips = new() { LineSpacing = 6 };
     private readonly TextBox input = new() { PlaceholderText = "问点别的，回车发送…", MinHeight = 32 };
     private readonly Button send = new() { Padding = new Thickness(10, 6, 10, 6), VerticalAlignment = VerticalAlignment.Stretch };
     private readonly Button save = new() { Padding = new Thickness(8, 4, 10, 4) };
     private readonly TextBlock note = Ui.Caption("");
-    private string term = "", context = "";
+    private string term = "", context = "", language = "en";
     private DesktopLearningSource? source;
     private Task<AskReadiness>? readiness;
     private CancellationTokenSource? flight;
@@ -197,14 +225,15 @@ internal sealed class AskView : ICardContent
         public readonly StackPanel Host = new() { Spacing = 8 };
     }
 
-    public AskView(bool inline = false)
+    public AskView(bool inline = false, bool passage = false)
     {
-        this.inline = inline;
+        this.inline = inline; this.passage = passage;
+        input.MaxLength = AskPresets.MaxPrompt;
         Ui.AutomationName(input, "向 AI 提问");
         input.KeyDown += (_, args) =>
         {
             if (args.Key != Windows.System.VirtualKey.Enter) return;
-            args.Handled = true; Submit();
+            args.Handled = true; if (!args.KeyStatus.WasKeyDown && !Busy) Submit();
         };
         send.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         send.Click += (_, _) => { if (Busy) Stop(); else Submit(); };
@@ -216,15 +245,16 @@ internal sealed class AskView : ICardContent
         {
             var caption = Ui.Caption("是什么、怎么用、区别…点一个，或直接输入问题"); caption.VerticalAlignment = VerticalAlignment.Center;
             var title = Ui.Row(8, AskCard.Sparkle(16), Ui.Strong("AI 讲解", 15), caption);
-            InlineElement = Ui.Card(Ui.Stack(12, title, Footer, Body), 16);
+            InlineElement = passage ? Ui.Stack(12, Footer, Body) : Ui.Card(Ui.Stack(12, title, Footer, Body), 16);
         }
     }
 
-    // Open 换成讲解 value：清空问答，原句 sentence 作语境（可为空）
-    public void Open(string value, string sentence, DesktopLearningSource? from)
+    // Open 换成讲解 value：清空问答，原句 sentence 作语境（可为空），language 跟随学习语言
+    public void Open(string value, string sentence, DesktopLearningSource? from, string? lang = null)
     {
         Cancel();
         term = value; context = AskPresets.Clip(sentence, AskPresets.MaxContext); source = from;
+        language = passage && LearningLanguages.Known(lang) ? lang! : AskPresets.ResolveTermLanguage(term, lang, context) ?? (LearningLanguages.Known(lang) ? lang! : LearningLanguages.Primary);
         turns.Clear(); saved = false; input.Text = "";
         openVersion++;
         readiness = AskClient.Check();
@@ -236,7 +266,7 @@ internal sealed class AskView : ICardContent
     {
         var asked = turns.LastOrDefault(turn => turn.PresetId == preset.Id && turn.Status == "done");
         if (asked is not null) { BringIntoView(asked); Motion.Pop(asked.Host); return Task.CompletedTask; }
-        return Ask(new Turn { Label = preset.Label, Question = AskPresets.Fill(preset.Prompt, term, context), PresetId = preset.Id });
+        return Ask(new Turn { Label = preset.Label, Question = AskPresets.Fill(preset.Prompt, term, context, language), PresetId = preset.Id });
     }
 
     public Task AskCustom(string question) => Ask(new Turn { Label = AskPresets.Clip(question, 80), Question = AskPresets.Clip(question, AskPresets.MaxPrompt), Custom = true });
@@ -277,7 +307,7 @@ internal sealed class AskView : ICardContent
         {
             turns.Add(turn);
             Body.Children.Add(turn.Host);
-            Motion.Enter([turn.Host], 8, 0, 220);
+            Motion.Enter(new UIElement[] { turn.Host }, 8, 0, 220);
         }
         RenderTurn(turn); RefreshComposer();
         Asked?.Invoke(turn.Host); Changed?.Invoke();
@@ -291,7 +321,7 @@ internal sealed class AskView : ICardContent
             RenderTurn(turn); RefreshComposer(); Changed?.Invoke(); return;
         }
         var history = turns.Where(item => item != turn && item.Status == "done").TakeLast(2).Select(item => new AskTurn(item.Question, AskPresets.Clip(item.Text, 1200))).ToList();
-        var request = new AskRequest(term, context, turn.Question, history, AskPresets.Length, turn.Fresh);
+        var request = new AskRequest(term, context, turn.Question, history, AskPresets.Length, turn.Fresh, language, passage);
         var result = await AskClient.Ask(request, text =>
         {
             if (version != askVersion) return;
@@ -320,6 +350,7 @@ internal sealed class AskView : ICardContent
         Body.Children.Clear();
         if (!inline) Body.Children.Add(ContextRow());
         foreach (var turn in turns) { turn.Markdown.Rebuild(); RenderTurn(turn); Body.Children.Add(turn.Host); }
+        note.Foreground = Ui.Secondary;
         RefreshComposer();
         Changed?.Invoke();
     }
@@ -330,7 +361,7 @@ internal sealed class AskView : ICardContent
         var grid = new Grid { ColumnSpacing = 4 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var speak = LearningViews.SpeakButton(term); speak.VerticalAlignment = VerticalAlignment.Top; speak.Margin = new Thickness(-8, -4, 0, 0);
+        var speak = LearningViews.SpeakButton(term, language); speak.VerticalAlignment = VerticalAlignment.Top; speak.Margin = new Thickness(-8, -4, 0, 0);
         grid.Children.Add(speak);
         var quote = context.Length > 0 ? Ui.Text("“" + context + "”", 13, null, Ui.Secondary) : Ui.Text("没有带原句，按最常见的意思讲解", 13, null, Ui.Tertiary);
         quote.MaxLines = 2; quote.TextTrimming = TextTrimming.CharacterEllipsis; quote.VerticalAlignment = VerticalAlignment.Center;
@@ -434,7 +465,7 @@ internal sealed class AskView : ICardContent
         Grid.SetColumn(note, 1); line.Children.Add(note);
         var edit = Ui.IconButton("", "编辑常用问题", () => App.Shell?.Open("settings", "explain"), 13);
         edit.Padding = new Thickness(7, 6, 7, 6);
-        Grid.SetColumn(edit, 2); line.Children.Add(edit);
+        if (!passage) { Grid.SetColumn(edit, 2); line.Children.Add(edit); }
         Footer.Children.Add(line);
         Ui.AutomationName(save, "把这个词加入单词本");
     }
@@ -443,7 +474,7 @@ internal sealed class AskView : ICardContent
     {
         chips.Children.Clear();
         var index = 0;
-        foreach (var preset in AskPresets.Enabled)
+        foreach (var preset in Questions)
         {
             var asked = turns.Any(turn => turn.PresetId == preset.Id && turn.Status is "done" or "streaming" or "waiting");
             // 问过的选项用品牌蓝描边与加粗文字标出（不加图标，宽度不变，5 个选项保持一行）
@@ -454,7 +485,7 @@ internal sealed class AskView : ICardContent
                 Padding = new Thickness(10, 3, 10, 4), MinHeight = 0, CornerRadius = new CornerRadius(13), Margin = new Thickness(0, 0, 6, 0),
             };
             if (asked) { chip.BorderBrush = Ui.Res("AccentFillColorDefaultBrush"); chip.BorderThickness = new Thickness(1.5); }
-            ToolTipService.SetToolTip(chip, (++index <= 9 ? $"{index} · " : "") + AskPresets.Fill(preset.Prompt, term, context));
+            ToolTipService.SetToolTip(chip, (++index <= 9 ? $"{index} · " : "") + AskPresets.Fill(preset.Prompt, term, context, language));
             Ui.AutomationName(chip, "问 AI：" + preset.Label);
             chip.Click += (_, _) => _ = AskPreset(preset);
             chips.Children.Add(chip);
@@ -463,7 +494,7 @@ internal sealed class AskView : ICardContent
         send.Content = Ui.Icon(Busy ? "" : "", 14);
         ToolTipService.SetToolTip(send, Busy ? "停止生成" : "发送（回车）");
         Ui.AutomationName(send, Busy ? "停止生成" : "发送问题");
-        input.PlaceholderText = turns.Any(turn => turn.Status == "done") ? "接着问，比如「和…比有什么不同」" : "问点别的，回车发送…";
+        input.PlaceholderText = turns.Any(turn => turn.Status == "done") ? "继续追问，回车发送…" : passage ? "输入关于这段原文的问题，回车发送" : "问点别的，回车发送…";
 
         save.Content = Ui.Row(6, Ui.Icon(saved ? "" : "", 14, saved ? Ui.Accent : null), Ui.Text(saved ? "已加入" : "加入单词本", 13, null, null, false));
         save.IsEnabled = !saved && term.Length > 0;
@@ -471,6 +502,16 @@ internal sealed class AskView : ICardContent
 
     private async Task RefreshNote(int version)
     {
+        if (passage)
+        {
+            var service = readiness is null ? null : await readiness;
+            if (version != openVersion) return;
+            var target = LearningLanguages.Target == "zh-TW" ? "繁體中文" : "简体中文";
+            note.Text = $"{LearningLanguages.Find(language).Name} → {target}  ·  " +
+                (service?.Ready == true ? $"发送原文和问题到{service.Label}" : "提交问题时检查翻译服务");
+            ToolTipService.SetToolTip(note, service?.Ready == true ? "只发送文字和最近两轮问答，不上传图片" : service?.Message ?? "");
+            return;
+        }
         var parts = context.Length > 0 ? "词、所在句和问题" : "词和问题";
         note.Text = $"发送：{parts}";
         if (readiness is null) return;
@@ -482,21 +523,24 @@ internal sealed class AskView : ICardContent
 
     private async Task Save()
     {
+        var version = openVersion;
         var meaning = turns.Where(turn => turn.Status == "done" && turn.Summary.Length > 0).Select(turn => turn.Summary).FirstOrDefault();
-        if (meaning is null)
+        if (meaning is null && language == "en")
         {
             var entry = term.Contains(' ') ? App.Dictionary.Lookup(term) : WordLookup.Find(term).Entry;
             meaning = (entry?["translation"]?.ToString() ?? "").Split('\n').FirstOrDefault()?.Trim() ?? "";
         }
+        meaning ??= "";
         var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
         var contexts = source is not null && context.Length > 0 ? new JsonArray(source.Context(context)) : new JsonArray();
         var item = new JsonObject
         {
-            ["id"] = "", ["kind"] = term.Contains(' ') ? "phrase" : "word", ["text"] = term, ["lemma"] = term, ["translation"] = meaning, ["partOfSpeech"] = "未分类",
+            ["id"] = "", ["language"] = language, ["kind"] = term.Contains(' ') ? "phrase" : "word", ["text"] = term, ["lemma"] = term, ["translation"] = meaning, ["partOfSpeech"] = "未分类",
             ["tags"] = new JsonArray("AI 讲解"), ["examTags"] = new JsonArray(), ["contexts"] = contexts, ["createdAt"] = now, ["updatedAt"] = now,
         };
         save.IsEnabled = false;
-        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = item, ["autoExamTags"] = true });
+        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = item, ["autoExamTags"] = true, ["fillMissingMeaning"] = true });
+        if (version != openVersion) return;
         saved = result["ok"]?.GetValue<bool>() == true;
         RefreshComposer();
         if (saved) { Motion.Pop(save); note.Text = "已加入单词本" + (meaning.Length > 0 ? "：" + meaning : ""); }
@@ -509,7 +553,7 @@ internal sealed class AskView : ICardContent
         if (args.OriginalSource is TextBox) return;
         var number = (int)args.Key - (int)Windows.System.VirtualKey.Number1;
         if (number is < 0 or > 8) number = (int)args.Key - (int)Windows.System.VirtualKey.NumberPad1;
-        var presets = AskPresets.Enabled;
+        var presets = Questions;
         if (number < 0 || number >= presets.Count) return;
         args.Handled = true;
         _ = AskPreset(presets[number]);
@@ -518,11 +562,12 @@ internal sealed class AskView : ICardContent
     private void BringIntoView(Turn turn) =>
         turn.Host.DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => turn.Host.StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = true }));
 
-    // State 测试用：当前词与每一轮问答的状态
+    // State 测试用：当前词、语言与每一轮问答的状态
     public JsonObject State() => new()
     {
-        ["term"] = term, ["context"] = context, ["saved"] = saved,
-        ["chips"] = new JsonArray(AskPresets.Enabled.Select(preset => (JsonNode)preset.Label).ToArray()),
+        ["term"] = term, ["language"] = language, ["context"] = context, ["saved"] = saved,
+        ["passage"] = passage,
+        ["chips"] = new JsonArray(Questions.Select(preset => (JsonNode)preset.Label).ToArray()),
         ["turns"] = new JsonArray(turns.Select(turn => (JsonNode)new JsonObject { ["label"] = turn.Label, ["question"] = turn.Question, ["status"] = turn.Status, ["text"] = turn.Text, ["summary"] = turn.Summary, ["updates"] = turn.Updates, ["cached"] = turn.Cached, ["code"] = turn.Code, ["error"] = turn.Error }).ToArray()),
     };
 
@@ -530,7 +575,7 @@ internal sealed class AskView : ICardContent
     public Task TestAsk(string? presetId, string? question)
     {
         if (question is { Length: > 0 }) return AskCustom(question);
-        var preset = AskPresets.Enabled.FirstOrDefault(item => item.Id == presetId) ?? AskPresets.Enabled.FirstOrDefault();
+        var preset = Questions.FirstOrDefault(item => item.Id == presetId) ?? Questions.FirstOrDefault();
         return preset is null ? Task.CompletedTask : AskPreset(preset);
     }
 }

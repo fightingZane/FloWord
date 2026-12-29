@@ -18,6 +18,9 @@ internal sealed class SubtitleController
 {
     private FloatingCard? card;
     private SentenceView? view;
+    internal SentenceView? TestView => CardOpen ? view : null;
+    // 仅隔离测试挂起一次重识别，复现用户在结果返回前切换字幕。
+    internal TaskCompletionSource? TestRecognitionGate { get; set; }
     private PlayerLink.Session? player;
     private IntPtr target;
     private string process = "";
@@ -60,6 +63,7 @@ internal sealed class SubtitleController
         public SubtitleLocator.Found? Found { get; } = found;
         public bool Exact { get; } = exact;
         public string? PreviewTranslation { get; set; }
+        public string? PreviewLocale { get; set; }
     }
 
     public SubtitleController()
@@ -144,7 +148,7 @@ internal sealed class SubtitleController
         view!.Recognizing();
         var found = await SubtitleLocator.Locate(shot, frame, null, null);
         LastMethod = found?.Method ?? "none";
-        if (found is null) return false;
+        if (found is null) { view.SetEmpty("没有认出字幕，可以换一种语言重试。"); return false; }
         var pad = Math.Max(8, found.Box.Height / 3);
         band = new Win32.RECT { Left = frame.Left, Right = frame.Right, Top = Math.Max(frame.Top, found.Box.Top - pad), Bottom = Math.Min(frame.Bottom, found.Box.Bottom + pad) };
         await AddOcrLine(found, clickTime);
@@ -338,7 +342,7 @@ internal sealed class SubtitleController
                 if (hwnd != IntPtr.Zero) frame = Win32.FrameBounds(hwnd);
                 if (await OpenFileSubtitleAsync(session, track, position, reasonNote)) return;
             }
-            else if (session.Kind == "mpv" && session.Direct is { } direct && SubtitleLocator.English(direct.Text))
+            else if (session.Kind == "mpv" && session.Direct is { } direct && SubtitleLocator.MatchesLanguage(direct.Text))
             {
                 if (!alreadyPaused && await session.IsPlayingAsync()) await session.PauseAsync();
                 target = hwnd;
@@ -494,12 +498,12 @@ internal sealed class SubtitleController
     }
 
     // OpenFileSubtitleAsync 使用引擎的 FLOWWORD_ASSEMBLE（与扩展共用 src/core/sentence.ts 组句规则）展示本地字幕
-    private async Task<bool> OpenFileSubtitleAsync(PlayerLink.Session session, SubtitleFiles.Track track, double position, string note, int? explicitIndex = null)
+    private async Task<bool> OpenFileSubtitleAsync(PlayerLink.Session session, SubtitleFiles.Track track, double position, string note, int? explicitIndex = null, CancellationToken cancel = default)
     {
         var offset = SubtitleFiles.GetOffset(track.SourcePath);
         var segments = new JsonArray();
         foreach (var cue in track.Cues)
-            segments.Add(new JsonObject { ["text"] = cue.Text, ["start"] = cue.Start, ["end"] = cue.End, ["language"] = "en" });
+            segments.Add(new JsonObject { ["text"] = cue.Text, ["start"] = cue.Start, ["end"] = cue.End, ["language"] = LearningLanguages.Primary == "en" ? "en" : "und" });
         var request = new JsonObject
         {
             ["type"] = "FLOWWORD_ASSEMBLE",
@@ -511,6 +515,7 @@ internal sealed class SubtitleController
         };
         if (explicitIndex is { } idx) request["selectedIndex"] = idx;
         var assembled = await App.Engine.Send(request);
+        if (cancel.IsCancellationRequested) return false;
         if (assembled["ok"]?.GetValue<bool>() != true || assembled["text"]?.ToString() is not { Length: > 0 } sentence)
             return false;
 
@@ -565,13 +570,20 @@ internal sealed class SubtitleController
         var source = process.Length == 0 ? null : new DesktopLearningSource(process, title.Length > 0 ? title : DesktopLearningSource.WindowTitle(target), recordMethod, line.Start);
         view!.Source = source;
         view.SavePicture = null;
-        view.SetText(line.Text, true);
+        view.SetText(line.Text, true, language: LearningLanguages.Forced);
         if (source is not null) _ = source.Record(line.Text);
     }
 
     private void ResetCardData()
     {
         siteGrant = null;
+        if (view is not null)
+        {
+            view.Cancel();
+            view.Source = null;
+            view.SavePicture = null;
+        }
+        card?.SetImage(null);
         timeline.Clear();
         active = 0;
         band = null;
@@ -594,6 +606,7 @@ internal sealed class SubtitleController
             "live" => "语音识别（实时辅助字幕）· 可能有少量误差",
             _ => "画面识别，可能有错字 · 截图不上传",
         };
+        view.RecognizeAgain = sourceMode == "ocr" ? ReinterpretFrame : null;
         view.Caption = fallbackNotice.Length > 0 ? $"{baseCaption} · {fallbackNotice}" : baseCaption;
     }
 
@@ -642,11 +655,13 @@ internal sealed class SubtitleController
         ApplySourceCaption();
         card!.Present(sourceLabel, title, BallAnchor(), true, 450);
         view!.Recognizing();
+        band = region;
         var found = await SubtitleLocator.Locate(first, frame, second, region);
+        if (!CardOpen || !ReferenceEquals(first, clickFrame)) return;
         LastMethod = found?.Method ?? "none";
         if (found is null)
         {
-            view.SetEmpty(region is null ? "没有在画面里认出英文字幕。可以选本地字幕文件、改用实时辅助字幕，或框一次字幕位置。" : "框选的位置里没有认出英文字幕，可以重新框一次或选择字幕文件。");
+            view.SetEmpty(region is null ? "没有认出字幕。可以换原文语言、选择本地字幕文件，或框选字幕位置。" : "这个位置没有认出字幕，可以换语言后重试或重新框选。");
             return;
         }
         var pad = Math.Max(8, found.Box.Height / 3);
@@ -659,8 +674,9 @@ internal sealed class SubtitleController
     private void OpenCard()
     {
         if (card is not null) return;
-        view = new SentenceView { Tag = "视频字幕", Caption = "画面识别，可能有错字 · 截图不上传", RecognizingCaption = "正在识别字幕…", FontSize = 18 };
+        view = new SentenceView { Tag = "视频字幕", HasPopupTools = true, Caption = "画面识别，可能有错字 · 截图不上传", RecognizingCaption = "正在识别字幕…", FontSize = 18 };
         view.Extra = Transport;
+        view.BeforeQuestion = async () => { if (following is not null) await StopFollowing(true); if (looping is not null) await StopLoop(); };
         view.Neighbors = Neighbors;
         view.EmptyAction = () => sourceMode == "live" ? null : Ui.Row(6,
             Ui.Button("选择字幕文件", "\uE8E5", () => _ = PickSubtitleFile(), accent: true),
@@ -688,7 +704,8 @@ internal sealed class SubtitleController
         var repeatBtn = Ui.Button("重读本句", "\uE8EE", () => _ = Repeat(), tooltip: repeatTip);
         repeatBtn.IsEnabled = canSeek && hasLine;
 
-        var left = Ui.Row(4, repeatBtn);
+        var left = Ui.Row(4);
+        if (repeatBtn.IsEnabled) left.Children.Add(repeatBtn);
         if (sourceMode == "ocr") left.Children.Add(Ui.IconButton("\uE7A8", "框选字幕位置（烧录字幕或识别不准时用）", () => _ = PickRegion(), 14));
         row.Children.Add(left);
 
@@ -767,9 +784,10 @@ internal sealed class SubtitleController
         if (nextBtn is not null) buttons.Add(nextBtn);
         buttons.Add(intensive);
         buttons.Add(fine);
-        foreach (var button in buttons) { button.Margin = new Thickness(0, 0, 5, 0); more.Children.Add(button); }
+        foreach (var button in buttons.Where(button => button.IsEnabled)) { button.Margin = new Thickness(0, 0, 5, 0); more.Children.Add(button); }
 
-        var stack = Ui.Stack(6, row, more);
+        var stack = Ui.Stack(6, row);
+        if (more.Children.Count > 0) stack.Children.Add(more);
         // 截屏兜底模式下提供更准来源的快捷入口（方案第 6 节）
         if (sourceMode == "ocr")
         {
@@ -806,7 +824,7 @@ internal sealed class SubtitleController
             var file = await picker.PickSingleFileAsync();
             if (file is null) return;
             var track = SubtitleFiles.LoadFile(file.Path);
-            if (track is null) { App.Host.Balloon("字幕文件", "未能从该文件解析出英文字幕。"); return; }
+            if (track is null) { App.Host.Balloon("字幕文件", "未能从该文件解析出可用字幕。"); return; }
             if (process.Length > 0) await SubtitleFiles.RememberFileAsync(process, title, file.Path);
             var session = player ?? await PlayerLink.ConnectAsync(target, process);
             var pos = await session.GetPositionAsync() ?? clickTime ?? 0;
@@ -848,7 +866,11 @@ internal sealed class SubtitleController
         if (line.Found is { } found)
         {
             var image = await Bitmap(found.Pixels, found.Width, found.Height);
-            if (!CardOpen || index != active || index >= timeline.Count || timeline[index] != line) return;
+            if (!CardOpen || index != active || index >= timeline.Count || timeline[index] != line)
+            {
+                image.Dispose();
+                return;
+            }
             card!.SetImage(image);
             view!.SavePicture = () => AnkiExport.EncodePicture(found.Pixels, found.Width, found.Height);
         }
@@ -859,7 +881,7 @@ internal sealed class SubtitleController
         }
         var source = process.Length == 0 ? null : new DesktopLearningSource(process, title.Length > 0 ? title : DesktopLearningSource.WindowTitle(target), sourceMode == "live" ? "live-captions" : "subtitle", title.Length > 0 ? line.Start : null);
         view!.Source = source;
-        view.SetText(line.Text, true);
+        view.SetText(line.Text, true, language: LearningLanguages.Forced);
         if (source is not null) _ = source.Record(line.Text);
     }
 
@@ -884,7 +906,13 @@ internal sealed class SubtitleController
         {
             if (index == active) continue;
             var line = timeline[index];
-            list.Children.Add(BuildNeighborExpander(line.Text, line.PreviewTranslation, translated => line.PreviewTranslation = translated));
+            var locale = LearningLanguages.Current().ToJsonString();
+            list.Children.Add(BuildNeighborExpander(line.Text, line.PreviewLocale == locale ? line.PreviewTranslation : null, translated =>
+            {
+                if (locale != LearningLanguages.Current().ToJsonString()) return;
+                line.PreviewTranslation = translated;
+                line.PreviewLocale = locale;
+            }));
         }
         return list.Children.Count > 0 ? list : null;
     }
@@ -931,6 +959,7 @@ internal sealed class SubtitleController
                 if (found is null || timeline.Count > 0 && SubtitleLocator.SameLine(timeline[^1].Text, found.Text)) continue;
                 last = Environment.TickCount64;
                 var pos = await GetPlayerPositionAsync();
+                if (run.IsCancellationRequested || !CardOpen) break;
                 await AddOcrLine(found, pos is { } p ? Math.Max(0, p - 0.3) : null, observed: true);
             }
         }
@@ -964,7 +993,7 @@ internal sealed class SubtitleController
                 var idx = track.Cues.FindLastIndex(c => c.Start <= pos.Value + fileOffset + 0.08 && c.End >= pos.Value + fileOffset - 0.08);
                 if (idx < 0 || idx == lastIndex) continue;
                 lastIndex = idx;
-                await OpenFileSubtitleAsync(session, track, pos.Value, fallbackNotice, idx);
+                await OpenFileSubtitleAsync(session, track, pos.Value, fallbackNotice, idx, run.Token);
             }
         }
         catch (OperationCanceledException) { }
@@ -1008,6 +1037,65 @@ internal sealed class SubtitleController
         if (active + 1 < timeline.Count) await ShowOcrLine(active + 1);
     }
 
+    // 换语言时优先重认当前字幕的小图。首次没有定位到字幕时，重新找点击瞬间保存的那一帧。
+    private async Task<bool> ReinterpretFrame()
+    {
+        if (sourceMode != "ocr" || !CardOpen || view is null || clickFrame is not { } captured) return false;
+        var current = active;
+        var line = current >= 0 && current < timeline.Count ? timeline[current] : null;
+        var version = view.Revision;
+        var oldText = view.Text;
+        bool SameFrame() => CardOpen && sourceMode == "ocr" && ReferenceEquals(captured, clickFrame) && active == current;
+        bool SameLine() => SameFrame() && view.Revision == version &&
+            ReferenceEquals(line, current >= 0 && current < timeline.Count ? timeline[current] : null);
+
+        await StopFollowing(true);
+        await StopLoop();
+        if (!SameLine()) return false;
+        view.Recognizing();
+        version = view.Revision;
+        try
+        {
+            if (TestHooks.Enabled && TestRecognitionGate is { } gate) await gate.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            SubtitleLocator.Found? found;
+            // 同一帧途中改语言时重试，但一旦切句或关窗，旧请求不再恢复问题或启动翻译。
+            do
+            {
+                if (!SameLine()) return false;
+                var profile = LearningLanguages.Current().ToJsonString();
+                if (line?.Found is { } original)
+                {
+                    var read = await OcrService.RecognizeConfigured(original.Pixels, original.Width, original.Height);
+                    found = read.Text.Trim().Length > 0 ? original with { Text = read.Text.Trim() } : null;
+                }
+                else found = await SubtitleLocator.Locate(captured, frame, null, band ?? SavedRegion());
+                if (!SameLine()) return false;
+                if (profile == LearningLanguages.Current().ToJsonString()) break;
+            } while (true);
+            if (found is null)
+            {
+                if (oldText.Length > 0) view.SetText(oldText, false);
+                else view.SetEmpty("这帧没有读到字幕。可以重新框选字幕位置或手动输入。");
+                return oldText.Length > 0;
+            }
+            band ??= found.Box;
+            if (line is null) await AddOcrLine(found, clickTime);
+            else
+            {
+                timeline[current] = new Line(found.Text, line.Start, line.End, found, line.Exact);
+                await ShowOcrLine(current);
+            }
+            return SameFrame() && current >= 0 && current < timeline.Count && ReferenceEquals(timeline[current].Found, found) && view.IsReady;
+        }
+        catch (Exception error)
+        {
+            if (!SameLine()) return false;
+            if (oldText.Length > 0) view.SetText(oldText, false);
+            else view.SetEmpty("重新识别失败，" + error.Message);
+            return oldText.Length > 0;
+        }
+    }
+
     // Regrab 画面识别模式下重认点击瞬间，或跳到指定偏移后再抓取画面
     private async Task Regrab(double? back)
     {
@@ -1033,7 +1121,7 @@ internal sealed class SubtitleController
                 found = await SubtitleLocator.ReadBand(area, scale);
             }
             if (!CardOpen) return;
-            if (found is null) App.Host.Balloon("字幕时间微调", "这帧没有识别到英文字幕。");
+            if (found is null) App.Host.Balloon("字幕时间微调", "这帧没有识别到字幕。");
             else
             {
                 var index = timeline.FindLastIndex(line => SubtitleLocator.SameLine(line.Text, found.Text) && Math.Abs((line.Start ?? 0) - (seconds ?? 0)) < 0.7);

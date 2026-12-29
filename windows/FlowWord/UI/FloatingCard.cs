@@ -56,6 +56,7 @@ internal interface ICardContent
     StackPanel Footer { get; }
     event Action? Changed;
     bool Editing { get; }
+    bool Growing => false;
     void Cancel();
     void Render();
 }
@@ -76,6 +77,10 @@ internal sealed class FloatingCard : FloatWindow
     private readonly TextBlock subtitle = Ui.Caption("");
     private readonly ToggleButton pin = new() { Padding = new Thickness(7), MinWidth = 0, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
     private readonly Border strip = new() { CornerRadius = new CornerRadius(6), Margin = new Thickness(12, 0, 12, 4), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly ToggleButton originalToggle = new()
+    {
+        Content = "原图", Visibility = Visibility.Collapsed, FontSize = 12, MinHeight = 28, Padding = new Thickness(9, 3, 9, 3),
+    };
     private readonly Image stripImage = new() { Stretch = Stretch.Uniform, MaxHeight = 90, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly ScrollViewer scroller = new() { HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid bottom = new() { Padding = new Thickness(12, 8, 4, 6), BorderThickness = new Thickness(0, 1, 0, 0) };
@@ -84,6 +89,7 @@ internal sealed class FloatingCard : FloatWindow
     public FloatingCard(ICardContent view, bool pinnable, Action? menu = null, string windowTitle = "卡片") : base($"{Brand.Name} {windowTitle}", false, true)
     {
         View = view;
+        Win32.DarkFrame(Hwnd, Theme.EffectiveDark);
         root.Background = Ui.Res("SolidBackgroundFillColorBaseBrush");
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -103,7 +109,19 @@ internal sealed class FloatingCard : FloatWindow
         pin.Content = Ui.Icon("\uE718", 14); ToolTipService.SetToolTip(pin, "钉住：点击外部不关闭，新的选区会更新到这张卡"); Ui.AutomationName(pin, "钉住卡片");
         pin.Click += (_, _) => SetPinned(pin.IsChecked == true);
         var close = Ui.IconButton("\uE711", "关闭", () => Dismiss(), 14);
-        var tools = Ui.Row(2); if (pinnable) tools.Children.Add(pin);
+        var tools = Ui.Row(2);
+        if (view is SentenceView { HasPopupTools: true })
+        {
+            Ui.AutomationName(originalToggle, "查看字幕原图");
+            originalToggle.Click += (_, _) =>
+            {
+                strip.Visibility = originalToggle.IsChecked == true && stripImage.Source is not null ? Visibility.Visible : Visibility.Collapsed;
+                Ui.AutomationName(originalToggle, originalToggle.IsChecked == true ? "收起字幕原图" : "查看字幕原图");
+                QueueFit();
+            };
+            tools.Children.Add(originalToggle);
+        }
+        if (pinnable) tools.Children.Add(pin);
         if (menu is not null) tools.Children.Add(Ui.IconButton("\uE712", "划词菜单", menu, 14));
         tools.Children.Add(close);
         Grid.SetColumn(tools, 2); header.Children.Add(tools);
@@ -111,7 +129,14 @@ internal sealed class FloatingCard : FloatWindow
         root.Children.Add(header);
 
         strip.Child = stripImage; strip.Background = Ui.Res("SubtleFillColorSecondaryBrush");
-        Grid.SetRow(strip, 1); root.Children.Add(strip);
+        var media = Ui.Stack(2);
+        if (view is SentenceView { HasPopupTools: true } sentence)
+        {
+            media.Children.Add(sentence.Toolbar);
+            sentence.FocusTop = () => scroller.ChangeView(null, 0, null, true);
+        }
+        media.Children.Add(strip);
+        Grid.SetRow(media, 1); root.Children.Add(media);
 
         view.Body.Padding = new Thickness(14, 4, 14, 12);
         scroller.Content = view.Body; Grid.SetRow(scroller, 2); root.Children.Add(scroller);
@@ -123,8 +148,9 @@ internal sealed class FloatingCard : FloatWindow
         var grip = Grip(); Grid.SetColumn(grip, 1); bottom.Children.Add(grip);
         Grid.SetRow(bottom, 3); root.Children.Add(bottom);
 
-        root.KeyDown += (_, args) => { if (args.Key == Windows.System.VirtualKey.Escape && !View.Editing) Dismiss(); };
+        root.KeyDown += (_, args) => { if (args.Key == Windows.System.VirtualKey.Escape && !View.Editing) { args.Handled = true; if (View is not SentenceView sentence || !sentence.CloseWord()) Dismiss(); } };
         Content = root;
+        Win32.SetCardBackground(Hwnd, Theme.EffectiveDark);
         view.Changed += QueueFit;
         // 图片解码、按钮样式加载等稍后才确定的尺寸变化，也重新贴合高度
         view.Body.SizeChanged += (_, _) => QueueFit(); view.Footer.SizeChanged += (_, _) => QueueFit(); strip.SizeChanged += (_, _) => QueueFit();
@@ -149,8 +175,15 @@ internal sealed class FloatingCard : FloatWindow
     // Present 显示卡片：anchor 为参照矩形（物理像素），beside 为真时放在参照物左右（悬浮球旁），否则放在参照点下方（选区旁）；widthDip 为期望宽度
     public void Present(string heading, string caption, Win32.RECT anchor, bool beside, double widthDip, ImageSource? image = null, RectInt32? saved = null)
     {
-        title.Text = heading; subtitle.Text = caption; ToolTipService.SetToolTip(subtitle, caption.Length > 0 ? caption : null);
-        stripImage.Source = image; strip.Visibility = image is null ? Visibility.Collapsed : Visibility.Visible;
+        var alreadyVisible = IsOpen;
+        title.Text = heading;
+        title.MaxWidth = View is SentenceView { HasPopupTools: true } ? Math.Max(100, widthDip - 155) : Math.Max(150, widthDip - 130);
+        title.TextWrapping = TextWrapping.NoWrap; title.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTipService.SetToolTip(title, heading);
+        subtitle.Text = caption.Length > 0 && heading.Contains(caption, StringComparison.OrdinalIgnoreCase) ? "" : caption;
+        ToolTipService.SetToolTip(subtitle, caption.Length > 0 ? caption : null);
+        if (!alreadyVisible) originalToggle.IsChecked = false;
+        SetImage(image);
         userSized = saved is { Width: > 0, Height: > 0 };
         var origin = saved is { } rect ? new Win32.POINT { X = rect.X, Y = rect.Y } : new Win32.POINT { X = anchor.Left + anchor.Width / 2, Y = anchor.Top + anchor.Height / 2 };
         var (_, work, scale) = Win32.MonitorAt(origin);
@@ -166,13 +199,25 @@ internal sealed class FloatingCard : FloatWindow
         if (saved is { } position) { x = position.X; y = position.Y; }
         x = Math.Clamp(x, work.Left + gap, Math.Max(work.Left + gap, work.Right - width - gap)); y = Math.Clamp(y, work.Top + gap, Math.Max(work.Top + gap, work.Bottom - height - gap));
         ShowAt(new RectInt32(x, y, width, height));
+        Win32.SetCardBackground(Hwnd, Theme.EffectiveDark);
         scroller.ChangeView(null, 0, null, true);
         QueueFit();
-        Motion.Enter([root], 8, 0, 200);
+        if (!alreadyVisible && Motion.Enabled) Motion.Enter(new UIElement[] { root }, 6, 0, 155);
     }
 
     // SetImage 更新原图条（字幕卡显示认出字幕的那一小块画面，方便核对）
-    public void SetImage(ImageSource? image) { stripImage.Source = image; strip.Visibility = image is null ? Visibility.Collapsed : Visibility.Visible; QueueFit(); }
+    public void SetImage(ImageSource? image)
+    {
+        var previous = stripImage.Source;
+        stripImage.Source = image;
+        if (!ReferenceEquals(previous, image) && previous is Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource bitmap)
+            bitmap.Dispose();
+        var canToggle = View is SentenceView { HasPopupTools: true };
+        originalToggle.Visibility = canToggle && image is not null ? Visibility.Visible : Visibility.Collapsed;
+        strip.Visibility = image is not null && (!canToggle || originalToggle.IsChecked == true) ? Visibility.Visible : Visibility.Collapsed;
+        Ui.AutomationName(originalToggle, originalToggle.IsChecked == true ? "收起字幕原图" : "查看字幕原图");
+        QueueFit();
+    }
 
     private bool fitting;
     private void QueueFit()
@@ -181,7 +226,21 @@ internal sealed class FloatingCard : FloatWindow
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { fitQueued = false; Fit(); });
     }
 
-    // Fit 让高度贴合内容，最高到所在屏幕工作区；超出屏幕底部时整体上移
+    // AtMaxHeight 卡片已达到最大自动高度或被用户手动定高时为真；未到顶前不自动滚动，避免把顶部原句行挤出视野
+    public bool AtMaxHeight
+    {
+        get
+        {
+            if (!IsOpen) return false;
+            if (userSized) return true;
+            var scale = Scale; var size = AppWindow.Size; var position = AppWindow.Position;
+            var (_, work, _) = Win32.MonitorAt(new Win32.POINT { X = position.X + size.Width / 2, Y = position.Y + 10 });
+            var maxHeight = (int)Math.Round(Math.Max(120, work.Height / scale * MaxHeightRatio - 24) * scale) + Frame;
+            return size.Height >= maxHeight - 4;
+        }
+    }
+
+    // Fit 让高度贴合内容，最高到所在屏幕工作区；生成期间按台阶长高并多留余量且不缩小，结束后再精确贴合
     public void Fit()
     {
         if (!IsOpen || userSized) return;
@@ -190,14 +249,25 @@ internal sealed class FloatingCard : FloatWindow
         var position = AppWindow.Position;
         var (_, work, _) = Win32.MonitorAt(new Win32.POINT { X = position.X + size.Width / 2, Y = position.Y + 10 });
         var gap = (int)(12 * scale);
-        var height = (int)Math.Round(Math.Clamp(root.DesiredSize.Height, 120, Math.Max(120, work.Height / scale * MaxHeightRatio - 24)) * scale) + Frame;
+        var maxDip = Math.Max(120, work.Height / scale * MaxHeightRatio - 24);
+        var maxHeight = (int)Math.Round(maxDip * scale) + Frame;
+        var desired = (int)Math.Round(Math.Clamp(root.DesiredSize.Height, 120, maxDip) * scale) + Frame;
+        int height;
+        if (View.Growing)
+        {
+            if (desired <= size.Height) return;
+            height = Math.Min(maxHeight, desired + (int)Math.Round(112 * scale));
+        }
+        else height = desired;
         var y = position.Y; if (y + height > work.Bottom - gap) y = Math.Max(work.Top + gap, work.Bottom - gap - height);
         if (Math.Abs(size.Height - height) <= 2 && y == position.Y) return;
-        fitting = true; AppWindow.MoveAndResize(new RectInt32(position.X, y, size.Width, height)); fitting = false;
+        fitting = true; AppWindow.MoveAndResize(new RectInt32(position.X, y, size.Width, height)); root.UpdateLayout(); fitting = false;
     }
 
     public void RefreshTheme()
     {
+        Win32.DarkFrame(Hwnd, Theme.EffectiveDark);
+        Win32.SetCardBackground(Hwnd, Theme.EffectiveDark);
         Theme.Apply(root);
         root.Background = Ui.Res("SolidBackgroundFillColorBaseBrush");
         strip.Background = Ui.Res("SubtleFillColorSecondaryBrush");

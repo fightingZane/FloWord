@@ -98,21 +98,74 @@ function serveUpdate(request, response) {
   createReadStream(join(updateRoot, name)).pipe(response);
 }
 
+// 仅为本机失败恢复用例制造可重复的整批失败和首次补译失败。
+const retryLines = new Set(['Read a second example.', 'Take another short break.']);
+const rejectedOnce = new Set();
 async function serveModel(request, response) {
   if (request.method !== 'POST' || request.url !== '/chat') { response.writeHead(404).end(); return; }
   let raw = '';
   for await (const chunk of request.setEncoding('utf8')) raw += chunk;
   const body = JSON.parse(raw);
   const data = JSON.parse(body.messages[1].content);
+  const system = String(body.messages[0]?.content ?? '');
+  const locale = /English|French|German|Spanish|Russian|Japanese|Korean/.exec(system)?.[0] ?? '';
+  const traditional = system.includes('Traditional Chinese');
   if (!body.stream) {
-    const translation = body.messages[0].content.includes('Traditional Chinese') ? '這是一句測試譯文' : '这是一句测试译文';
-    const output = data.items ? { translations: data.items.map(item => ({ id: item.id, translation })) } : { translation };
+    const unit = String(data.current ?? '').trim();
+    const failBatch = Array.isArray(data.items) && data.items.some(item => retryLines.has(item.text));
+    const failSingle = !system.includes('expressions') && retryLines.has(unit) && !rejectedOnce.has(unit);
+    if (failBatch || failSingle) {
+      if (failSingle) rejectedOnce.add(unit);
+      response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message: 'fixture retry needed' } }));
+      return;
+    }
+    const sample = data.current?.includes('Rubber Duck Thursdays');
+    const focused = (data.current || '').toLowerCase().includes('deepseek harness');
+    const translation = unit === 'I can can peaches.' ? '我会把桃子做成罐头。' : focused ? 'DeepSeek 测试框架' : sample
+      ? traditional ? '歡迎參加「橡皮鴨星期四」！這是一場輕鬆隨意的直播，我們會一起做專案、現場寫程式。'
+        : '欢迎参加「橡皮鸭星期四」！这是一场轻松随意的直播，我们会一起做项目、现场写代码。'
+      : traditional ? '這是一句測試譯文' : '这是一句测试译文';
+    const phrases = [
+      ['Rubber Duck Thursdays', '橡皮鸭星期四，这里指一个固定的直播活动。', '专有名词', '活动名可保留原文，再用中文说明内容。'],
+      ['lighthearted', '轻松愉快的，形容氛围不严肃、没有压力。', '形容词', '用来描述轻松的谈话、气氛或娱乐节目。'],
+      ['informal', '非正式的，指场合或方式比较随意。', '形容词', '和正式表达 formal 对照记忆。'],
+      ['work on some projects', '做一些项目，这里指一起动手实践。', '动词短语', 'work on 表示花时间处理某件事。'],
+      ['live coding', '现场写代码，观众可以看到编程过程。', '名词短语', 'live 在这里表示实时进行。'],
+    ];
+    const output = data.items ? { translations: data.items.map((item,index) => ({
+      id: item.id, translation: item.text === 'A bank is nearby.' ? (index === 0 ? '附近有银行。' : '附近有河岸。') : translation,
+    })) }
+      : system.includes('expressions') ? { expressions: focused ? [{text:'deepseek harness',meaning:'DeepSeek 的评测工具，检查模型表现。',partOfSpeech:'名词短语',reason:'技术语境'}] : sample ? phrases.map(([text, meaning, partOfSpeech, reason]) => ({ text, meaning, partOfSpeech, reason })) : [] }
+      : { translation };
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(output) } }] }));
     return;
   }
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   response.flushHeaders();
-  const parts = ['一句话：注意力模型。', '\n\n这里的术语', '指原句中的技术概念。', '\n\n- 用于处理语言。', '\n- 支持并行。', '\n- 这是本地夹具。', '\n\n讲解结束。'];
+  const prompt = String(body.messages[0]?.content ?? '');
+  const inspect = data.question?.includes('所点词在原文中的用法');
+  if (inspect && data.term === 'delayed') await delay(1800);
+  const explanations = {
+    harness: ['测试框架', '名词，作短语的中心词。DeepSeek 限定了这套框架要测试的模型。', '马具，也可作动词表示利用'],
+    deepseek: ['DeepSeek 模型', '专有名词，作前置修饰语，说明 harness 的测试对象。', '模型名称'],
+    can: data.question?.includes('第 2 处') ? ['把水果装罐', '动词原形，前面是情态动词 can，后面接 peaches。', '能，罐头，装罐']
+      : ['能、可以', '情态动词，修饰后面的动词 can。', '能，罐头，装罐'],
+    lighthearted: ['轻松愉快的', '形容词，和 informal 一起修饰 stream，说明直播的氛围。', '愉快的，无忧无虑的'],
+    bank: ['河岸', '名词，是 river bank 的中心词。', '银行，也可指河岸'],
+    livre: ['书', '名词，作动词的宾语。', '书籍'],
+  };
+  const parts = inspect ? (()=>{
+    const k = String(data.term).toLowerCase();
+    if (!data.sentence?.includes(data.term) || data.passage || data.history?.length) return ['原句传递错误'];
+    const [sense,role,general] = explanations[k] ?? ['模拟词义', locale+' 的本句用法', '常见词义'];
+    return ['一句话：'+sense,'\n作用：'+role,'\n常见义：'+general];
+  })() : data.passage
+    ? ['一句话：这是原文问答的本机模拟回复。', '\n\n原文语言 ' + locale + '，译文为' + (traditional ? '繁體中文' : '简体中文') + '。', '\n\n全文长度 ' + data.passage.length + '，历史 ' + data.history.length + ' 轮。']
+    : prompt.includes('French terms')
+    ? ['一句话：法语术语说明。', '\n\n这是按法语', '生成的本机测试回答。', '\n\n讲解结束。']
+    : prompt.includes('Japanese terms')
+      ? ['一句话：日语术语说明。', '\n\n这是按日语', '生成的本机测试回答。', '\n\n讲解结束。']
+      : ['一句话：注意力模型。', '\n\n这里的术语', '指原句中的技术概念。', '\n\n- 用于处理语言。', '\n- 支持并行。', '\n- 这是本地夹具。', '\n\n讲解结束。'];
   for (const content of parts) {
     if (response.destroyed) return;
     const frame = Buffer.from('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n');

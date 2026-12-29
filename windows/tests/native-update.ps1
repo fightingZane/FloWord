@@ -63,7 +63,7 @@ try {
   $cases.Add("打包：文件清单与 99.0.0 安装包（$([Math]::Round((Get-Item (Join-Path $feed 'FloWord-99.0.0-win-x64.zip')).Length / 1MB, 1)) MB）")
 
   [IO.File]::WriteAllText((Join-Path $Data 'settings.json'), '{"native.onboarded":true,"native.update.mode":"manual"}', $utf8)
-  $env:FLOWWORD_NATIVE_DATA = $Data; $env:FLOWWORD_NATIVE_TEST = '1'; $env:FLOWWORD_UPDATE_FEED = "${Fixture}update/releases"
+  $env:FLOWWORD_NATIVE_DATA = $Data; $env:FLOWWORD_NATIVE_TEST = '1'; $env:FLOWWORD_NATIVE_SYNTHETIC_INPUT = '1'; $env:FLOWWORD_UPDATE_FEED = "${Fixture}update/releases"
   $p = Start-Process -FilePath $installExe -PassThru; $processes.Add($p)
   $main = Window $p 'FloWord' 30
   $h = [IntPtr]$main.Current.NativeWindowHandle
@@ -100,7 +100,11 @@ try {
 
   # 立即重启并更新：旧进程退出 → 新版本的安装步骤替换文件 → 重新打开
   $restart = Find $main '立即重启并更新' 10
-  try { Press $restart } catch [System.Runtime.InteropServices.COMException] { }   # 程序在点击过程中就退出了，UIA 会报 E_UNEXPECTED
+  try { Press $restart }
+  catch [System.Windows.Automation.ElementNotAvailableException], [System.Runtime.InteropServices.COMException] {
+    # 旧窗口可能在 Invoke 返回前消失。只接受旧进程确实退出的情况，以下仍检查重开、替换结果与数据。
+    if (!$p.WaitForExit(10000)) { throw }
+  }
   if (-not $p.WaitForExit(30000)) { throw '点「立即重启并更新」后旧版本没有退出' }
   $p2 = WaitFor '更新后重新打开' { Installed $p.Id } 90; $processes.Add($p2)
   $marker = Join-Path $install 'update-marker.txt'
@@ -151,6 +155,12 @@ try {
   foreach ($process in $processes) { try { if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force } } catch { } }
   Get-Process FlowWord -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($_.Path.StartsWith($work, [StringComparison]::OrdinalIgnoreCase) -or $_.Path.StartsWith($Data, [StringComparison]::OrdinalIgnoreCase)) } | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 800
-  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+  $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+  $ownPath = (Resolve-Path -LiteralPath $work -ErrorAction SilentlyContinue).Path
+  if ($ownPath -and [IO.Path]::GetDirectoryName($ownPath) -eq $tempRoot -and
+      [IO.Path]::GetFileName($ownPath) -match '^flowword-update-[0-9a-f]{8}$' -and
+      !((Get-Item -LiteralPath $ownPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Remove-Item -LiteralPath $ownPath -Recurse -Force -ErrorAction SilentlyContinue
+  }
   $env:FLOWWORD_UPDATE_FEED = $null
 }

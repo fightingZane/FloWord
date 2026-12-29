@@ -81,12 +81,33 @@ internal static class LearningLanguages
         App.Engine.Broadcast(new JsonObject { ["storage"] = new JsonObject { [Key] = clean.DeepClone() } }, App.Settings);
     }
 
-    // 本机能力：离线词典只有英语（ECDICT）；文字识别与朗读取决于 Windows 是否装了对应语言的识别包和语音包
+    public static string? Forced => Detect == "primary" ? Primary : null;
+
+    // 从弹窗选择时保留已有语言，补进未勾选的语种。切回自动保留主学语言，不强行猜词。
+    public static Task SelectSource(string code)
+    {
+        if (code == "auto") return Update(value => value["detect"] = "auto");
+        if (!Known(code)) throw new ArgumentException("不支持的原文语言");
+        return Update(value =>
+        {
+            if (!Enabled.Contains(code)) value["enabled"]!.AsArray().Add(code);
+            value["primary"] = code;
+            value["detect"] = "primary";
+        });
+    }
+
+    public static Task SelectTarget(string code)
+    {
+        if (!Targets.Any(target => target.Value == code)) throw new ArgumentException("不支持的译文语言");
+        return Update(value => value["target"] = code);
+    }
+
+    // 离线词典只有英语。文字识别可用本机模型，朗读仍需系统语音。
     public static bool HasDictionary(string code) => code == "en";
 
-    // HasOcr 英语用任何已装的识别引擎都能读（OcrService 没有英语包时回退到系统语言引擎）；其他语言要装对应识别包
     public static bool HasOcr(string code)
     {
+        if (OcrService.HasModel(code) || code == "en" && File.Exists(Path.Combine(AppPaths.WebDir, "ocr", "eng.traineddata.gz"))) return true;
         try { return OcrEngine.AvailableRecognizerLanguages.Any(language => code == "en" || Matches(language.LanguageTag, code)); }
         catch { return false; }
     }

@@ -12,7 +12,7 @@ const args = process.argv.slice(2);
 const exe = resolve(args.find((value) => !value.startsWith('--')) ?? 'windows/publish/FlowWord.exe');
 const accept = args.includes('--accept');
 const suites = args.includes('--input') ? ['native-global.ps1'] : args.includes('--hooks-only') ? ['native-global-hooks.ps1'] : args.includes('--update-only') ? ['native-update.ps1'] : ['native-e2e.ps1', 'native-global-hooks.ps1', 'native-update.ps1', ...(accept ? ['native-global.ps1'] : [])];
-const out = resolve('test-results/native');
+const out = resolve(process.env.FLOWWORD_NATIVE_TEST_OUT || 'test-results/native');
 if (accept) console.log('真实输入验收将使用独立浏览器资料与测试窗口。请保持桌面解锁，运行期间留出键鼠。');
 // 应用内更新检查用的本机发布源：测试脚本把安装包与清单放进这个目录，夹具服务按 GitHub 发布接口的格式提供
 const updateRoot = await mkdtemp(join(tmpdir(), 'flowword-update-feed-'));
@@ -33,7 +33,7 @@ for (const suite of suites) {
   });
   const result = await new Promise((done) => test.on('exit', done));
   if (result !== 0) {
-    for (const name of ['startup.log', 'error.log']) {
+    for (const name of ['startup.log', 'error.log', 'Updates/update.log']) {
       const details = await readFile(join(data, name), 'utf8').catch(() => '');
       if (details) console.error(name + '\n' + details.trim().split(/\r?\n/).slice(-25).join('\n'));
     }

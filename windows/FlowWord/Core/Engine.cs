@@ -109,7 +109,7 @@ internal sealed class Engine
     }
 
     // Send 把 message 交给学习引擎处理，sender 默认是原生界面（拥有完整词本权限），超时返回失败
-    public async Task<JsonObject> Send(JsonObject message, JsonObject? sender = null, int timeoutSeconds = 95, Func<Task<byte[]?>>? picture = null)
+    public async Task<JsonObject> Send(JsonObject message, JsonObject? sender = null, int timeoutSeconds = 95, Func<Task<byte[]?>>? picture = null, bool includeStoredPicture = true)
     {
         var type = message["type"]?.ToString();
         if (sender is null && type is "FLOWWORD_CONTINUE_SOURCE" or "FLOWWORD_REPLAY_SOURCE" &&
@@ -128,7 +128,7 @@ internal sealed class Engine
         using var registration = timer.Token.Register(() => { if (pending.TryRemove(id, out var late)) late.TrySetResult(new JsonObject { ["ok"] = false, ["error"] = "操作超时，请重试" }); });
         var reply = await source.Task;
         if (type == "FLOWWORD_BOOK_SAVE" && message["replaceId"] is null && reply["ok"]?.GetValue<bool>() == true && reply["entry"] is JsonObject saved)
-            _ = AnkiExport.AfterSave(saved, picture);
+            _ = AnkiExport.AfterSave(saved, picture, includeStoredPicture);
         return reply;
     }
 

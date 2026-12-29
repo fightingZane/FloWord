@@ -97,13 +97,21 @@ try {
   $cases.Add('首页键帽：显示实际生效的 Ctrl + Alt + Q（不再写死 F9）')
 
   # 外部程序：Edge 播放测试页（自动选中一段英文）
-  Start-Process -FilePath 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ArgumentList "--user-data-dir=`"$edgeProfile`"", '--inprivate', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--force-renderer-accessibility', '--window-position=60,40', '--window-size=1100,860', "--app=${Fixture}video.html?run=$runId#select" | Out-Null
+  Start-Process -FilePath 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe' -ArgumentList "--user-data-dir=`"$edgeProfile`"", '--inprivate', '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required', '--force-renderer-accessibility=complete', '--disable-gpu', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--window-position=60,40', '--window-size=1100,860', "--app=${Fixture}video.html?run=$runId#select" | Out-Null
   $deadline = (Get-Date).AddSeconds(25); while ((Get-Date) -lt $deadline -and [W]::Find($fixtureTitle, 0) -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 300 }
   if ([W]::Find($fixtureTitle, 0) -eq [IntPtr]::Zero) { throw 'Edge 测试窗口没有出现' }
   Start-Sleep -Seconds 3
 
+  $fixtureHandle = [W]::Find($fixtureTitle, 0)
+  if ($fixtureHandle -ne [IntPtr]::Zero) { [void][W]::Shot($fixtureHandle, (Join-Path $Out 'edge-selection.png')) }
   # 无障碍接口：读 Edge 的选区，并在选区里按坐标取词
-  $probe = (Hook @{ type = 'uia-probe'; title = $fixtureTitle; part = 'carefully evaluate' } 30).result
+  # Edge 创建窗口早于无障碍文本树。只在文档接口尚未就绪时等待，不放宽下方选文和语境断言。
+  $deadline = (Get-Date).AddSeconds(20)
+  do {
+    $probe = (Hook @{ type = 'uia-probe'; title = $fixtureTitle; part = 'carefully evaluate' } 30).result
+    if ($probe -notmatch '^no-text-pattern') { break }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
   "uia: $probe"
   if ($probe -notmatch 'selection=The committee will carefully evaluate' -or $probe -notmatch 'word=[A-Za-z]{2,}' -or $probe -notmatch 'part=carefully evaluate\|context=The committee will carefully evaluate every proposal before making a final decision\.') { throw "无障碍接口未读到 Edge 半句、完整语境或坐标取词：$probe" }
   $cases.Add("无障碍接口：在 Edge 选区读到半句和完整语境，并按坐标取词（$(($probe -split '\|')[1])）")
@@ -570,10 +578,21 @@ fs.writeFileSync(process.argv[2], Buffer.concat([ebml, segment]));
   }
   $cases.Add('预建框选层跨屏：窗口和冻结画面铺满目标屏，再回首屏仍一致')
   # 框选结果卡：宽选区 → 宽卡片；手动改大小后不再自动调整
-  $primary = $screens | Where-Object { $_.Primary }
-  $capture = Hook @{ type = 'capture-rect'; x = $primary.Bounds.X + 100; y = $primary.Bounds.Y + 200; width = 900; height = 60 } 60
+  $wideFile = Join-Path $Data 'resize-fixture.png'
+  $wide = [Drawing.Bitmap]::new(900,60)
+  $graphics = [Drawing.Graphics]::FromImage($wide)
+  $wideFont = [Drawing.Font]::new('Arial',26,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+  try {
+    $graphics.Clear([Drawing.Color]::White)
+    $graphics.DrawString('This wide selection checks the size of the result window.', $wideFont, [Drawing.Brushes]::Black, 16, 12)
+    $wide.Save($wideFile, [Drawing.Imaging.ImageFormat]::Png)
+  } finally { $wideFont.Dispose(); $graphics.Dispose(); $wide.Dispose() }
+  # 只验证测试卡片的用户尺寸，不因其他应用获得焦点按设计收起。
+  $capture = Hook @{ type = 'capture-fixture'; image = $wideFile; pin = $true } 60
+  if (!$capture.ok -or $capture.text -notmatch 'wide selection') { throw '未识别到用于验证窗口大小的固定图片' }
   Start-Sleep -Milliseconds 1200
   $before = Hook @{ type = 'window'; title = 'FloWord 框选翻译' }
+  if (!$before.ok) { throw '没有找到本次测试实例的结果卡' }
   $logical = [Math]::Round($before.width * 96 / $before.dpi)
   "capture card: $($before.width)x$($before.height) (逻辑宽 $logical) style=0x$('{0:X}' -f $before.style)"
   if (($before.style -band 0x40000) -eq 0) { throw '框选结果卡不能改大小' }
@@ -581,6 +600,7 @@ fs.writeFileSync(process.argv[2], Buffer.concat([ebml, segment]));
   $resized = Hook @{ type = 'window'; title = 'FloWord 框选翻译'; resize = @{ dx = 160; dy = 120 } }
   Start-Sleep -Milliseconds 800
   $after = Hook @{ type = 'window'; title = 'FloWord 框选翻译' }
+  if (!$resized.ok -or !$after.ok) { throw '调整大小期间测试窗口已关闭' }
   if ($after.width -ne $before.width + 160 -or $after.height -ne $before.height + 120) { throw "手动改的大小被自动调整覆盖：$($after.width)x$($after.height)" }
   Shot 'FloWord 框选翻译' 'capture-card.png'
   $cases.Add("框选结果卡：宽选区得到 $logical 逻辑像素宽的卡片；手动改大小后保持 $($after.width)x$($after.height)")

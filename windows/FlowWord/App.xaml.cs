@@ -42,9 +42,13 @@ public partial class App : Application
         // 单实例：再次启动时唤醒已运行的实例并退出
         // 指定了独立数据目录（开发、自动化测试）时按目录区分实例，可与正在使用的正式版同时运行
         var scope = AppPaths.InstanceScope;
-        single = new Mutex(true, "FloWord.Native.Single" + scope, out var first);
+        // 更新重启时旧的命名对象可能还在。以实际取得互斥锁为准，不能只看对象是不是新建。
+        single = new Mutex(false, "FloWord.Native.Single" + scope);
+        bool first;
+        try { first = single.WaitOne(0); }
+        catch (AbandonedMutexException) { first = true; }
         wake = new EventWaitHandle(false, EventResetMode.AutoReset, "FloWord.Native.Wake" + scope);
-        if (!first) { wake.Set(); Exit(); return; }
+        if (!first) { if (TestHooks.Enabled) Trace("another instance owns the mutex"); wake.Set(); Exit(); return; }
         var dispatcher = DispatcherQueue.GetForCurrentThread();
         new Thread(() => { while (wake.WaitOne()) dispatcher.TryEnqueue(() => Shell?.ShowWindow()); }) { IsBackground = true }.Start();
 
@@ -52,7 +56,7 @@ public partial class App : Application
         try { File.Delete(Path.Combine(AppPaths.DataDir, "startup.log")); } catch { }
         Settings.Load(); Trace("settings loaded");
         // 已下载好的新版本在显示界面前安装：交给新版本的安装步骤，本进程退出，装好后按同样参数重新打开
-        if (UpdateService.ApplyAtStartup(Environment.GetCommandLineArgs().Skip(1).ToArray())) { Trace("applying update"); Environment.Exit(0); return; }
+        if (UpdateService.ApplyAtStartup(Environment.GetCommandLineArgs().Skip(1).ToArray())) { Trace("applying update"); ReleaseInstance(); Environment.Exit(0); return; }
         Engine = new Engine(dispatcher);
         Host = new HostWindow();
         var engineStart = Engine.Start(Host.Handle);
@@ -102,12 +106,22 @@ public partial class App : Application
         }
     }
 
+    // 主窗口和托盘退出时在原 UI 线程主动释放所有权，更新后的进程无需等待系统回收旧句柄
+    private static void ReleaseInstance()
+    {
+        if (single is not { } handle) return;
+        single = null;
+        handle.ReleaseMutex();
+        handle.Dispose();
+    }
+
     // Quit 真正退出：注销快捷键、移除托盘、关闭桥接与全部窗口；有已下载好的新版本时交给安装步骤，在退出后安装
     internal static void Quit()
     {
         UpdateService.ApplyOnExit();
         BrowserBridge.Stop(); LiveCaptionMode.Stop(); Hotkeys.UnregisterAll(); Host.WatchClipboard(false); Host.RemoveTray(); CodexBridge.Stop();
         Ball?.Close(); Shell?.Quit();
+        ReleaseInstance();
         Current.Exit();
         Environment.Exit(0);   // 隐藏复用的框选层、浮动卡片会拦下关闭以便复用，这里确保进程真正结束，不留后台残留
     }
@@ -118,6 +132,7 @@ public partial class App : Application
         Theme.Apply(Shell?.Content as FrameworkElement);
         Shell?.RebuildPages();
         Host?.RefreshMenuTheme();
+        UI.ResultCard.RefreshTheme();
         Theme.NotifyChanged();
     }
 

@@ -1,96 +1,534 @@
 using System.Text.Json.Nodes;
+using FlowWord.Core;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
 
 namespace FlowWord.UI.Pages;
 
-// ReviewPage 复习：每轮最多 10 个。先看英文回想，空格看答案，再按 1 / 2 / 3 评分；评分决定下次复习时间，不调用模型
-internal sealed class ReviewPage : AppPage
+// 默认翻卡，语境选择复用已有的本机出题引擎。揭晓与评分分开，只有评分成功才推进本轮。
+internal sealed partial class ReviewPage : AppPage
 {
-    private readonly StackPanel stage = Ui.Stack(16);
-    private readonly ProgressBar progress = new() { Maximum = 1, Value = 0, Margin = new Thickness(0, 4, 0, 0) };
-    private readonly TextBlock counter = Ui.Caption("");
-    private List<JsonObject> cards = new();
-    private int index, finished;
+    private static readonly (string Title, string Grade)[] Grades = [("重来", "again"), ("困难", "hard"), ("良好", "good"), ("简单", "easy")];
+    private readonly StackPanel stage = Ui.Stack(14);
+    private readonly ProgressBar progress = new() { Maximum = 1, Value = 0 };
+    private readonly TextBlock counter = Ui.Body2("");
+    private readonly ToggleButton choices = new() { Content = "语境选择" };
+    private readonly ToggleButton fill = new() { Content = "句中填空" };
+    private readonly ScrollViewer scroll;
+    internal sealed record PracticeTarget(string? Id = null, string[]? Ids = null);
+    private readonly List<JsonObject> cards = new();
+    private readonly List<JsonObject> missed = new();
+    private bool practice;
+    private readonly int[] totals = new int[4];
+    private int index, generation, exampleIndex;
+    private string typed = "";
+    private int? picked;
     private bool revealed, busy;
+    private string feedback = "";
+    private JsonArray Examples => cards[index]["examples"]!.AsArray();
+    private JsonObject? Example => exampleIndex < Examples.Count ? Examples[exampleIndex] as JsonObject : null;
+    private bool Filling => fill.IsChecked == true && Example is not null;
+    private string[] Answers => Example?["answers"] is JsonArray answers
+        ? answers.Select(value => value!.ToString()).ToArray() : Array.Empty<string>();
+    private static string Canonical(string value) =>
+        System.Text.RegularExpressions.Regex.Replace(value.Normalize(System.Text.NormalizationForm.FormKC).Replace('’', '\'').Trim(), @"\s+", " ");
+    private bool FilledCorrectly => Answers.Any(answer => string.Equals(Canonical(typed), Canonical(answer), StringComparison.OrdinalIgnoreCase));
+    private int Recommended => HasOptions && picked != CorrectIndex || Filling && !FilledCorrectly ||
+        Dictating && !dictationCorrect ? 0 : 2;
+    private JsonObject? Quiz => index < cards.Count ? cards[index]["quiz"] as JsonObject : null;
+    private int? CorrectIndex => (int?)Quiz?["correctIndex"];
+    private bool HasOptions => choices.IsChecked == true &&
+        Quiz?["options"] is JsonArray { Count: 4 } && CorrectIndex is >= 0 and < 4 &&
+        (Example is null ? Quiz["type"]?.ToString() == "meaning" :
+            Quiz["contextId"] is null || Quiz["contextId"]?.ToString() == Example["id"]?.ToString());
 
     public ReviewPage()
     {
-        var head = Ui.Stack(6, Ui.Title("复习"), Ui.Body2("按空格看答案，再按 1 重来、2 困难、3 良好、4 简单。"), Ui.Row(12, counter), progress);
-        var root = Ui.Stack(20, head, stage);
-        Content = Ui.PageScroll(root, 760);
-        KeyDown += OnKey;
+        Ui.AutomationName(choices, "语境选择");
+        ToolTipService.SetToolTip(choices, "用已收藏的原句和本机词典出题。没有合适选项时仍然翻卡。");
+        Ui.AutomationName(fill, "句中填空");
+        ToolTipService.SetToolTip(fill, "遮住原句里的目标词，自己填写后核对。再点一次返回原句回想。");
+        Ui.AutomationName(listen, "原句听写");
+        ToolTipService.SetToolTip(listen, "用本机语音朗读完整原句，听写后可以逐词核对。");
+        foreach (var mode in new[] { fill, choices, listen })
+        {
+            mode.Click += (_, _) =>
+            {
+                if (busy || revealed) return;
+                foreach (var other in new[] { fill, choices, listen }) if (mode != other) other.IsChecked = false;
+                if (mode == choices) exampleIndex = 0;
+                typed = "";
+                Show();
+            };
+        }
+        var header = Ui.WithAction(Ui.Title("复习"), Ui.Row(6, fill, choices, listen));
+        scroll = Ui.PageScroll(Ui.Stack(18, header, Ui.Stack(8, counter, progress), stage), 760);
+        Content = scroll;
         IsTabStop = true;
+        KeyDown += OnKey;
+        Unloaded += (_, _) => { generation++; StopReading(); };
     }
 
-    public override async void Shown(object? parameter) { await Start(); }
+    public override void Shown(object? parameter) => _ = Start(parameter as PracticeTarget);
 
-    private async Task Start()
+    private async Task Start(PracticeTarget? target = null)
     {
-        stage.Children.Clear(); stage.Children.Add(LearningViews.Skeleton(3));
-        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REVIEW_DUE", ["query"] = new JsonObject { ["limit"] = 10 } });
-        cards = (result["cards"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new();
-        index = 0; finished = 0; revealed = false;
+        StopReading();
+        missed.Clear();
+        practice = target is not null;
+        var current = ++generation;
+        index = exampleIndex = 0; typed = ""; picked = null; revealed = false; busy = true; feedback = "";
+        Array.Clear(totals);
+        cards.Clear();
+        listen.IsEnabled = fill.IsEnabled = choices.IsEnabled = false;
+        counter.Text = "正在准备本轮词句…";
+        progress.Value = 0;
+        stage.Children.Clear();
+        stage.Children.Add(LearningViews.Skeleton(3));
+        var request = new JsonObject
+        {
+            ["type"] = "DESKTOP_REVIEW_CARDS", ["practiceId"] = target?.Id,
+            ["recent"] = target is { Id: null, Ids: null },
+        };
+        if (target?.Ids is { } ids) request["practiceIds"] = new JsonArray(ids.Select(id => (JsonNode)JsonValue.Create(id)!).ToArray());
+        var result = await App.Engine.Send(request);
+        if (current != generation) return;
+        busy = false;
+        if (result["ok"]?.GetValue<bool>() != true || result["cards"] is not JsonArray due)
+        {
+            counter.Text = "本轮还没有开始";
+            stage.Children.Clear();
+            stage.Children.Add(Ui.Card(Ui.Stack(12, Ui.Subtitle("无法读取复习计划"),
+                Ui.Body2(result["error"]?.ToString() ?? "请稍后重试。"),
+                Ui.Button("重新加载", "\uE72C", () => _ = Start(target), accent: true)), 24));
+            return;
+        }
+        cards.AddRange(due.OfType<JsonObject>().Where(card => card["entry"]?["id"] is not null));
         Show();
-        Focus(FocusState.Programmatic);
     }
 
     private void Show()
     {
+        StopReading();
+        scroll.ChangeView(null, 0, null, true);
         stage.Children.Clear();
-        progress.Maximum = Math.Max(1, cards.Count); progress.Value = index;
-        counter.Text = cards.Count == 0 ? "" : $"第 {Math.Min(index + 1, cards.Count)} / {cards.Count} 个";
+        progress.Maximum = Math.Max(1, cards.Count);
+        progress.Value = index;
+        listen.Visibility = choices.Visibility = fill.Visibility = index < cards.Count ? Visibility.Visible : Visibility.Collapsed;
+        choices.IsEnabled = !busy && !revealed && index < cards.Count;
+        fill.IsEnabled = choices.IsEnabled && (Example is not null || fill.IsChecked == true);
+        listen.IsEnabled = choices.IsEnabled && (CanDictate || listen.IsChecked == true);
         if (cards.Count == 0)
         {
-            stage.Children.Add(Ui.Card(Ui.Stack(10, Ui.Icon("", 40, Ui.Accent), Ui.Subtitle("今天没有需要复习的"), Ui.Body2("系统会按记忆表现安排下次复习。"), Ui.Row(8, Ui.Button("打开单词本", "", () => App.Shell?.Open("wordbook")), Ui.Button("回首页", "", () => App.Shell?.Open("home")))), 28));
+            counter.Text = "当前没有到期的词句";
+            stage.Children.Add(Ui.FeatureCard(Ui.Stack(14, Ui.Icon("\uE73E", 28, Ui.Accent), Ui.Subtitle("今天的复习已完成"),
+                Ui.Body2("可以自由练习最近的收藏。词本为空时会用三句示例，不写入复习记录。"),
+                Ui.Wrap(8, Ui.Button("自由练习", "\uE768", () => _ = Start(new PracticeTarget()), accent: true),
+                    Ui.Button("去查词", "\uE721", () => App.Shell?.Open("lookup")),
+                    Ui.Button("打开单词本", "\uE8F1", () => App.Shell?.Open("wordbook")), Ui.Button("回首页", "\uE80F", () => App.Shell?.Open("home"))))));
             return;
         }
-        if (index >= cards.Count)
+        if (index >= cards.Count) { Summary(); return; }
+        counter.Text = practice ? $"自由练习  {index + 1} / {cards.Count}    ·    不改变复习计划" : $"第 {index + 1} / {cards.Count} 条    ·    已完成 {index} 条";
+        if (cards[index]["demo"]?.GetValue<bool>() == true) counter.Text = $"示例练习  {index + 1} / {cards.Count}    ·    不写入单词本和复习记录";
+        RenderCard(cards[index]["entry"]!.AsObject());
+        if (feedback.Length > 0) stage.Children.Add(Ui.Caption(feedback));
+        if (IsLoaded) Focus(FocusState.Programmatic);
+        else DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Focus(FocusState.Programmatic); });
+    }
+
+    private void RenderCard(JsonObject entry)
+    {
+        var text = entry["text"]!.ToString();
+        var language = LearningLanguages.EntryLanguage(entry);
+        var sentence = entry["kind"]?.ToString() == "sentence";
+        if (Dictating && !revealed)
         {
-            stage.Children.Add(Ui.Card(Ui.Stack(10, Ui.Icon("", 40, Ui.Accent), Ui.Subtitle($"本次完成 {finished} 条"), Ui.Body2("评分已保存，下次复习时间会按你的记忆情况调整。"), Ui.Row(8, Ui.Button("再来一轮", "", () => _ = Start(), accent: true), Ui.Button("回首页", "", () => App.Shell?.Open("home")))), 28));
-            Motion.Enter(stage.Children.Cast<UIElement>());
+            ListeningQuestion(language);
             return;
         }
-        var card = cards[index]; var entry = card["entry"] as JsonObject; var text = entry?["text"]?.ToString() ?? "";
-        var face = Ui.Stack(12);
-        face.Children.Add(Ui.Row(10, Ui.Text(text, 30, FontWeights.SemiBold), Ui.IconButton("", "朗读 " + text, () => Speech.Speak(text))));
-        var contexts = (card["contexts"] as JsonArray)?.OfType<JsonObject>().Take(2).ToList() ?? new();
-        foreach (var context in contexts) face.Children.Add(Ui.Body2("“" + (context["capture"]?["sentence"]?.ToString() ?? "") + "”"));
-        if (!revealed) face.Children.Add(Ui.Button("显示答案（空格）", "", () => { revealed = true; Show(); }, accent: true));
+        var example = Example;
+        var mask = !revealed && (Filling || HasOptions && Quiz?["type"]?.ToString() == "cloze");
+        var question = revealed ? "核对答案" : mask ? "原句中缺了哪个词？" :
+            example is not null ? "高亮的部分在这里是什么意思？" : sentence ? "回想整句的意思" : "回想词义";
+        var face = Ui.Stack(14, Ui.Text(question, 14, FontWeights.SemiBold, Ui.Accent));
+        if (example is not null)
+        {
+            var original = example["sentence"]!.ToString();
+            var line = ContextLine(example, mask);
+            face.Children.Add(mask ? line : Ui.WithAction(line, LearningViews.SpeakButton(original, language)));
+            var title = example["title"]?.ToString() ?? "收藏原句";
+            if (mask && Answers.Any(answer => title.Contains(answer, StringComparison.OrdinalIgnoreCase))) title = "收藏原句";
+            var label = Ui.Text(title, 13, null, Ui.Secondary, false);
+            if (Examples.Count > 1 && !revealed && choices.IsChecked != true)
+                face.Children.Add(Ui.WithAction(label, Ui.Link($"换一句  {exampleIndex + 1} / {Examples.Count}", NextExample)));
+            else face.Children.Add(label);
+        }
         else
         {
-            face.Children.Add(new Border { Height = 1, Background = Ui.CardStroke });
-            face.Children.Add(Ui.Text(entry?["translation"]?.ToString() ?? "", 18));
-            foreach (var context in contexts) if (context["translation"]?.ToString() is { Length: > 0 } translation) face.Children.Add(Ui.Body2(translation));
-            face.Children.Add(Ui.Row(8, Grade("重来", "1", "again"), Grade("困难", "2", "hard"), Grade("良好", "3", "good", true), Grade("简单", "4", "easy")));
+            face.Children.Add(Ui.WithAction(Ui.Text(text, text.Length > 48 ? 22 : 29, FontWeights.SemiBold), LearningViews.SpeakButton(text, language)));
+            if (!sentence && !revealed)
+                face.Children.Add(Ui.WithAction(Ui.Body2("还没有合适的原句。"), Ui.Link("补充例句", () => _ = AddExample(entry))));
         }
-        stage.Children.Add(Ui.Card(face, 28));
-        Motion.Enter(stage.Children.Cast<UIElement>(), 10, 0, 220);
+        if (revealed) RenderAnswer(face, entry, language, text);
+        stage.Children.Add(Ui.FeatureCard(face, 24));
+        if (revealed && practice)
+        {
+            var next = Ui.Button(index + 1 == cards.Count ? "完成练习" : "下一条", "\uE76C", () => Advance(), accent: true);
+            next.HorizontalAlignment = HorizontalAlignment.Stretch;
+            next.MinHeight = 42;
+            var retry = Ui.Button("再试这条", "\uE72C", TryAgain);
+            retry.MinHeight = 42;
+            stage.Children.Add(Ui.WithAction(next, retry));
+        }
+        else if (revealed) GradeActions();
+        else if (Filling) FillActions();
+        else if (HasOptions) QuestionActions();
+        else
+        {
+            var reveal = Ui.Button("显示答案（空格）", "\uE7B3", () => Reveal(), accent: true);
+            reveal.MinHeight = 44;
+            reveal.HorizontalAlignment = HorizontalAlignment.Stretch;
+            stage.Children.Add(reveal);
+            if (choices.IsChecked == true && example is not null) stage.Children.Add(Ui.Caption("这条内容没有足够的干扰项，先试着自己回想。"));
+        }
     }
 
-    private Button Grade(string label, string key, string grade, bool accent = false) => Ui.Button($"{label}（{key}）", null, () => _ = Rate(grade), accent);
-
-    private async Task Rate(string grade)
+    private void RenderAnswer(StackPanel face, JsonObject entry, string language, string text)
     {
-        if (busy || index >= cards.Count) return; busy = true;
-        var id = cards[index]["entry"]?["id"]?.DeepClone();
-        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REVIEW_GRADE", ["id"] = id, ["grade"] = grade });
+        face.Children.Add(new Border { Height = 1, Background = Ui.CardStroke });
+        if (Dictating) RenderDictationResult(face);
+        if (picked is { } choice)
+        {
+            var right = choice == CorrectIndex;
+            face.Children.Add(Ui.Text(right ? "答对了" : $"选了「{Quiz?["options"]?[choice]}」，正确答案是「{Quiz?["answer"]}」", 15,
+                FontWeights.SemiBold, right ? Ui.Accent : Ui.Critical));
+        }
+        if (Filling)
+        {
+            var correct = string.Join(" / ", Answers);
+            var message = typed.Length == 0 ? $"原句用词  {correct}" : FilledCorrectly ? "填对了" : $"你的答案  {typed}    ·    原句用词  {correct}";
+            face.Children.Add(Ui.Text(message, 15, FontWeights.SemiBold, FilledCorrectly || typed.Length == 0 ? Ui.Accent : Ui.Critical));
+        }
+        var primary = entry["translation"]?.ToString()?.Trim() ?? "";
+        var inContext = Example?["meaning"]?.ToString()?.Trim() ?? "";
+        var translation = Example?["translation"]?.ToString()?.Trim() ?? "";
+        var meaning = inContext.Length > 0 ? inContext : primary;
+        if (Example is not null)
+            face.Children.Add(Ui.WithAction(Ui.Strong(text, 20), LearningViews.SpeakButton(text, language)));
+        if (meaning.Length == 0 && entry["kind"]?.ToString() != "sentence" && WordLookup.Local(text, language) is { } local)
+        {
+            meaning = local.FirstSense;
+            face.Children.Add(Ui.Caption("来自本机词典，原词条未改动"));
+        }
+        if (meaning.Length > 0)
+        {
+            if (Example is not null && inContext.Length == 0)
+                face.Children.Add(Ui.Caption("词本参考义，尚未设置本句词义"));
+            face.Children.Add(Ui.Text(meaning, 18, FontWeights.SemiBold));
+            if (primary.Length > 0 && inContext.Length > 0 && primary != inContext)
+                face.Children.Add(Ui.Body2($"词本释义    {primary}"));
+        }
+        else face.Children.Add(Ui.Body2("这条收藏还没有释义，可以先在单词本补充。"));
+        if (translation.Length > 0 && translation != meaning && translation != primary) face.Children.Add(Ui.Body2(translation));
+        if (cards[index]["demo"]?.GetValue<bool>() == true) return;
+        var target = new WordbookPage.EntryTarget(entry["id"]!.ToString(), text, language);
+        var open = Ui.Link(primary.Length == 0 ? "补充释义" : "查看词条和来源", () => App.Shell?.Open("wordbook", target));
+        if (entry["kind"]?.ToString() == "sentence") { face.Children.Add(open); return; }
+        var links = Ui.Wrap(12, open, Ui.Link("补充例句", () => _ = AddExample(entry)));
+        if (Example is { } example && example["occurrenceId"]?.ToString() is { Length: > 0 } id)
+        {
+            var edit = Ui.Link("改本句词义", async () =>
+            {
+                var current = generation;
+                var updated = await ExampleEditor.EditMeaning(XamlRoot, id, example["sentence"]!.ToString(), inContext);
+                if (current != generation || updated is null) return;
+                example["meaning"] = updated;
+                Show();
+            });
+            edit.Margin = new Thickness(0, 0, 12, 0);
+            links.Children.Add(edit);
+        }
+        else if (Example is { } suggestion)
+        {
+            links.Children.Add(Ui.Link("关联这句并补词义", () => _ = AddExample(entry, suggestion)));
+        }
+        face.Children.Add(links);
+    }
+
+    private static TextBlock ContextLine(JsonObject example, bool mask)
+    {
+        var sentence = example["sentence"]!.ToString();
+        var line = Ui.Text("", sentence.Length > 100 ? 20 : 24);
+        if (mask)
+        {
+            line.Text = example["masked"]!.ToString();
+            return line;
+        }
+        var offset = 0;
+        foreach (var part in example["ranges"]!.AsArray().OfType<JsonObject>())
+        {
+            var start = (int)part["start"]!;
+            var end = (int)part["end"]!;
+            if (start < offset || end <= start || end > sentence.Length) continue;
+            line.Inlines.Add(new Run { Text = sentence[offset..start] });
+            line.Inlines.Add(new Run { Text = sentence[start..end], Foreground = Ui.Accent, FontWeight = FontWeights.Bold });
+            offset = end;
+        }
+        line.Inlines.Add(new Run { Text = sentence[offset..] });
+        Ui.AutomationName(line, sentence);
+        return line;
+    }
+
+    private void NextExample()
+    {
+        if (busy || revealed || Examples.Count < 2) return;
+        exampleIndex = (exampleIndex + 1) % Examples.Count;
+        typed = "";
+        Show();
+    }
+
+    private async Task AddExample(JsonObject entry, JsonObject? suggested = null)
+    {
+        if (busy) return;
+        var current = generation;
+        busy = true;
+        try
+        {
+            // 再练错题时卡片原先的版本早于刚保存的评分。补句前读取完整的新词条，保留最新排期与个人修改。
+            var id = entry["id"]!.ToString();
+            var snapshot = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_BOOK_ENTRY", ["id"] = id });
+            if (current != generation || index >= cards.Count || !ReferenceEquals(cards[index]["entry"], entry)) return;
+            if (snapshot["ok"]?.GetValue<bool>() != true || snapshot["entry"] is not JsonObject latest)
+            {
+                App.Shell?.Notice(snapshot["error"]?.ToString() ?? "这条收藏已不存在，请返回单词本查看。", true);
+                return;
+            }
+            var fresh = (JsonObject)latest.DeepClone();
+            cards[index]["entry"] = fresh;
+            var added = await ExampleEditor.Add(XamlRoot, fresh, suggested);
+            if (current != generation || added is null) return;
+            var duplicate = Examples.OfType<JsonObject>().FirstOrDefault(item => item["sentence"]?.ToString() == added["sentence"]?.ToString());
+            if (duplicate is not null) Examples.Remove(duplicate);
+            Examples.Insert(0, added);
+            exampleIndex = 0;
+            picked = null;
+            typed = "";
+            revealed = false;
+            choices.IsChecked = false;
+            feedback = "例句已存入单词本，复习进度不变。";
+        }
+        finally
+        {
+            if (current == generation) { busy = false; Show(); }
+        }
+    }
+
+    private void FillActions()
+    {
+        var hint = Answers.Length > 1 ? "填写任意一处的原词形，回车核对" : "填写原句中的词或短语，回车核对";
+        var input = new TextBox { PlaceholderText = hint, FontSize = 16, MinHeight = 40, MaxLength = 150 };
+        Ui.AutomationName(input, "句中填空答案");
+        input.TextChanged += (_, _) => typed = input.Text.Trim();
+        input.KeyDown += (_, args) =>
+        {
+            if (args.Key != VirtualKey.Enter) return;
+            args.Handled = true;
+            if (!args.KeyStatus.WasKeyDown) { typed = input.Text.Trim(); Reveal(); }
+        };
+        var submit = Ui.Button("核对答案", null, () => { typed = input.Text.Trim(); Reveal(); }, accent: true);
+        submit.MinHeight = 40;
+        stage.Children.Add(Ui.WithAction(input, submit));
+        stage.Children.Add(Ui.Link("想不起来，查看答案", () => { typed = ""; Reveal(); }));
+        input.DispatcherQueue.TryEnqueue(() => { if (input.IsLoaded && !revealed) input.Focus(FocusState.Programmatic); });
+    }
+
+    private void QuestionActions()
+    {
+        var layout = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
+        for (var i = 0; i < 2; i++)
+        {
+            layout.ColumnDefinitions.Add(new ColumnDefinition());
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        for (var i = 0; i < 4; i++)
+        {
+            var choice = i;
+            var answer = Quiz!["options"]![i]!.ToString();
+            var pick = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                MinHeight = 48, Padding = new Thickness(14, 10, 14, 10),
+                Content = Ui.WithAction(Ui.Text(answer, 16), Ui.KeyBadge((i + 1).ToString())),
+            };
+            Ui.AutomationName(pick, $"选项 {i + 1} {answer}");
+            pick.Click += (_, _) => Reveal(choice);
+            Grid.SetRow(pick, i / 2); Grid.SetColumn(pick, i % 2);
+            layout.Children.Add(pick);
+        }
+        stage.Children.Add(layout);
+        stage.Children.Add(Ui.Link("想不起来，查看答案（空格）", () => Reveal()));
+    }
+
+    private void GradeActions()
+    {
+        var grades = new Grid { ColumnSpacing = 8 };
+        for (var i = 0; i < Grades.Length; i++)
+        {
+            var number = i;
+            grades.ColumnDefinitions.Add(new ColumnDefinition());
+            var button = Ui.Button(Grades[i].Title, null, () => _ = Rate(number), accent: i == Recommended);
+            button.Content = Ui.Stack(2, Ui.Strong(Grades[i].Title, 15), Ui.Text((i + 1).ToString(), 12));
+            ((StackPanel)button.Content).Children.OfType<TextBlock>().Last().HorizontalAlignment = HorizontalAlignment.Center;
+            Ui.AutomationName(button, $"{Grades[i].Title}（{i + 1}）");
+            button.MinHeight = 56; button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetColumn(button, i); grades.Children.Add(button);
+        }
+        stage.Children.Add(grades);
+        stage.Children.Add(Ui.Body2($"按 1–4 评分，或用空格 / 回车选「{Grades[Recommended].Title}」。"));
+    }
+
+    private void Summary()
+    {
+        counter.Text = $"已完成 {cards.Count} / {cards.Count} 条";
+        if (practice)
+        {
+            stage.Children.Add(Ui.FeatureCard(Ui.Stack(16, Ui.Subtitle($"练习完成，共 {cards.Count} 条"),
+                Ui.Body2("这次练习没有改动评分和下次复习时间。"),
+                Ui.Wrap(8, Ui.Button("再练一次", "\uE72C", () => { index = 0; Show(); }, accent: true),
+                    Ui.Button("今日复习", "\uE8EE", () => _ = Start()), Ui.Button("单词本", "\uE8F1", () => App.Shell?.Open("wordbook"))))));
+            return;
+        }
+        var counts = new Grid { ColumnSpacing = 8 };
+        for (var i = 0; i < Grades.Length; i++)
+        {
+            counts.ColumnDefinitions.Add(new ColumnDefinition());
+            var item = Ui.Card(Ui.Stack(4, Ui.Caption(Grades[i].Title), Ui.Strong(totals[i].ToString(), 24)), 12);
+            Grid.SetColumn(item, i);
+            counts.Children.Add(item);
+        }
+        stage.Children.Add(Ui.FeatureCard(Ui.Stack(18, Ui.Row(10, Ui.Icon("\uE73E", 26, Ui.Accent), Ui.Subtitle($"本轮完成 {index} 条")), counts,
+            Ui.Body2("评分已保存，下次复习时间会按记忆情况调整。"),
+            Ui.Wrap(8, Ui.Button("再来一轮", "\uE72C", () => _ = Start(), accent: true), Ui.Button("单词本", "\uE8F1", () => App.Shell?.Open("wordbook")),
+                Ui.Button("回首页", "\uE80F", () => App.Shell?.Open("home"))))));
+        if (missed.Count > 0)
+        {
+            var terms = string.Join(" · ", missed.Select(card => card["entry"]?["text"]?.ToString()));
+            var label = Ui.Text(terms, 14, null, Ui.Secondary, false);
+            ToolTipService.SetToolTip(label, terms);
+            var retry = Ui.Button("再练错题", "\uE72C", PracticeMistakes, accent: true);
+            stage.Children.Add(Ui.Card(Ui.WithAction(Ui.Stack(4, Ui.Strong($"值得再练的 {missed.Count} 条"), label,
+                Ui.Caption("含填错、选错、重来和困难的词句，不重复评分。")), retry)));
+        }
+        Motion.Enter(stage.Children.Cast<UIElement>());
+    }
+
+    private void PracticeMistakes()
+    {
+        if (busy || missed.Count == 0) return;
+        cards.Clear();
+        cards.AddRange(missed);
+        index = 0;
+        practice = true;
+        feedback = "";
+        choices.IsChecked = false;
+        Show();
+    }
+
+    private void Reveal(int? choice = null)
+    {
+        if (revealed || busy || index >= cards.Count) return;
+        picked = choice;
+        revealed = true;
+        Show();
+    }
+
+    private async Task Rate(int number)
+    {
+        if (!revealed || busy || index >= cards.Count || practice) return;
+        busy = true;
+        var current = generation;
+        var id = cards[index]["entry"]!["id"]!.ToString();
+        var grade = Grades[number];
+        counter.Text = "正在保存评分…";
+        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REVIEW_GRADE", ["id"] = id, ["grade"] = grade.Grade });
+        if (current != generation) return;
         busy = false;
-        if (result["ok"]?.GetValue<bool>() != true) { App.Shell?.Notice(result["error"]?.ToString() ?? "评分保存失败", true); return; }
-        finished++; index++; revealed = false; Show();
+        if (result["ok"]?.GetValue<bool>() != true)
+        {
+            Show();
+            App.Shell?.Notice(result["error"]?.ToString() ?? "评分没有保存，请重试。", true, "重新加载", () => _ = Start());
+            return;
+        }
+        if (number < 2 || Recommended == 0)
+        {
+            var retry = (JsonObject)cards[index].DeepClone();
+            if (retry["examples"] is JsonArray { Count: > 1 } examples)
+            {
+                var alternateIndex = (exampleIndex + 1) % examples.Count;
+                var alternative = examples[alternateIndex]!;
+                examples.RemoveAt(alternateIndex);
+                examples.Insert(0, alternative);
+            }
+            missed.Add(retry);
+        }
+        totals[number]++;
+        feedback = $"上一条已记为「{grade.Title}」";
+        if ((long?)result["review"]?["dueAt"] is { } next)
+            feedback += $"    ·    下次复习 {DateTimeOffset.FromUnixTimeMilliseconds(next).LocalDateTime:M 月 d 日 HH:mm}";
+        Advance();
     }
 
-    private void OnKey(object sender, KeyRoutedEventArgs args)
+    private void TryAgain()
     {
-        if (index >= cards.Count) return;
-        if (args.Key == VirtualKey.Space && !revealed) { revealed = true; Show(); args.Handled = true; }
-        else if (revealed && args.Key is VirtualKey.Number1 or VirtualKey.NumberPad1) _ = Rate("again");
-        else if (revealed && args.Key is VirtualKey.Number2 or VirtualKey.NumberPad2) _ = Rate("hard");
-        else if (revealed && args.Key is VirtualKey.Number3 or VirtualKey.NumberPad3) _ = Rate("good");
-        else if (revealed && args.Key is VirtualKey.Number4 or VirtualKey.NumberPad4) _ = Rate("easy");
+        if (!practice || !revealed || busy || index >= cards.Count) return;
+        // 留在同一句和同一种练习模式。隐藏上一次的输入、提示与答案，不产生评分。
+        typed = "";
+        feedback = "";
+        picked = null;
+        revealed = false;
+        Show();
     }
+
+    private void Advance()
+    {
+        if (!revealed || busy || index >= cards.Count) return;
+        index++;
+        exampleIndex = 0;
+        typed = "";
+        picked = null;
+        revealed = false;
+        Show();
+    }
+
+    private async void OnKey(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Handled || args.OriginalSource is TextBox || FocusManager.GetFocusedElement(XamlRoot) is TextBox || !IsReviewKey(args.Key) || index >= cards.Count) return;
+        if (args.OriginalSource is ButtonBase && args.Key is VirtualKey.Enter or VirtualKey.Space) return;
+        if (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)
+            || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        args.Handled = true;
+        await HandleKey(args.Key, args.KeyStatus.WasKeyDown);
+    }
+
+    private static bool IsReviewKey(VirtualKey key) => key is VirtualKey.Space or VirtualKey.Enter
+        or >= VirtualKey.Number1 and <= VirtualKey.Number4 or >= VirtualKey.NumberPad1 and <= VirtualKey.NumberPad4;
+
+    internal async Task HandleKey(VirtualKey key, bool repeat)
+    {
+        if (repeat || busy || index >= cards.Count || !IsReviewKey(key)) return;
+        var confirm = key is VirtualKey.Space or VirtualKey.Enter;
+        var number = (int)key - (int)(key >= VirtualKey.NumberPad1 ? VirtualKey.NumberPad1 : VirtualKey.Number1);
+        if (revealed && practice) { if (confirm) Advance(); }
+        else if (revealed) await Rate(confirm ? Recommended : number);
+        else if (confirm) Reveal();
+        else if (HasOptions) Reveal(number);
+    }
+
+    internal JsonObject TestState() => new() { ["ok"] = true, ["index"] = index, ["revealed"] = revealed, ["busy"] = busy, ["practice"] = practice, ["missed"] = missed.Count };
 }
