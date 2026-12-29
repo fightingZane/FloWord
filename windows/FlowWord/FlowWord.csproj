@@ -32,10 +32,15 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.260803002" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" GeneratePathProperty="true" ExcludeAssets="build;buildTransitive" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 本项目只发布 x64，避免把其它架构的原生库一起装进更新包。 -->
+    <Content Include="$(PkgWhisper_net_Runtime)\build\win-x64\*.dll" Link="runtimes\win-x64\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- 复用的学习引擎与网页界面（npm run desktop:build 生成）、学习浏览器注入脚本、Codex 桥接脚本：构建后原样复制到输出目录，不参与资源索引 -->
@@ -45,6 +50,7 @@
       <FloWordNative Include="..\content\dist\**\*" />
       <FloWordBridge Include="..\..\scripts\codex-bridge.mjs" />
     </ItemGroup>
+    <Error Condition="!Exists('$(PkgWhisper_net_Runtime)\build\win-x64\whisper.dll')" Text="缺少本地语音识别运行库，请先还原 NuGet 依赖" />
     <Error Condition="!Exists('..\..\desktop\dist\index.html')" Text="缺少学习引擎网页资源，请先在仓库根目录运行 npm run desktop:build" />
     <Error Condition="!Exists('..\content\dist\content.js')" Text="缺少学习浏览器注入脚本，请先运行 node windows/content/build.mjs" />
     <Copy SourceFiles="@(FloWordWeb)" DestinationFiles="@(FloWordWeb->'$(OutDir)web\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
