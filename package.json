@@ -46,6 +46,7 @@
     "zip": "wxt zip",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:website": "playwright test tests/website.spec.mjs --workers=1 --output=test-results/website --reporter=list",
     "test:e2e": "node scripts/e2e.mjs",
     "test:features": "node scripts/features-e2e.mjs",
     "test:upgrade": "node scripts/upgrade-e2e.mjs",
