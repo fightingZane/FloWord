@@ -1,5 +1,7 @@
 # FloWord Windows 版
 
+查词页离线也能用中文查英文。点「其他译法」里的单词可切换结果，查词历史支持搜语言。实时字幕可回看最近 32 句，点「回到实时」继续跟随。反复听错的专名可在视频字幕页添加纠错。
+
 [下载 x64 版](https://github.com/fightingZane/FloWord/releases/latest) · [操作手册](../docs/FEATURES.md) · [问题清单](../docs/REVIEW_2026-12-29.md)
 
 ## 安装与使用
