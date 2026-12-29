@@ -463,6 +463,8 @@ internal static class LiveTranslation
         private void PaintCaption()
         {
             var item = history.Visible;
+            // 通过键盘或辅助功能进入回看时，指针可能已离开悬浮窗。
+            if (history.Held) { idle.Stop(); Controls(true); }
             status.Text = history.Held ? "回看中" : caption;
             if (source.Text != item.Original)
             {
