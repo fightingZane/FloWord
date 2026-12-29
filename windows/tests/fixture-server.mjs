@@ -124,6 +124,8 @@ async function serveModel(request, response) {
     const foreign = /Translate only the value of current from [A-Za-z ]+ into (English|French|Spanish|German|Japanese|Korean|Russian)\./.exec(system)?.[1];
     if (unit === 'Waiting for an old translation.') await delay(1150);
     const subtitles = {
+      'The red fox is running across the green field.': '红狐狸正跑过绿色的田野。',
+      'Welcome to the library. We are going to learn a new language today.': '欢迎来到图书馆。今天我们将学习一门新语言。',
       'READING / 01': '阅读练习 01', 'READING / 02': '阅读练习 02',
       'A small beginning': '从小事开始', 'Finding your rhythm': '找到自己的节奏',
       'One clear sentence.': '一句清楚的话。', 'The next line.': '下一行。', 'Almost done.': '快结束了。', 'The end.': '结束了。',

@@ -15,7 +15,7 @@ function Check-Directions {
   Save-UxShot $main 'hello'
   Add-UxCheck '你好自动译成主学语言，绕开英语查词' ($first.result -ceq 'Hello' -and $first.target -eq 'en' -and !(Find-UxElement $main '请输入英文单词或短语' 0)) "$($first.text) / $($first.result)"
   Invoke-UxButton $main '查词交换语言'
-  $swap=Wait-Reading 'lookup-check' {param($s) !$s.working}
+  $swap=Wait-Reading 'lookup-check' {param($s) $s.ok -and !$s.working -and $s.direction.source -eq 'en' -and $s.text -ceq 'Hello'}
   Add-UxCheck '交换输入、输出及语言' ($swap.text -ceq 'Hello' -and $swap.result -eq '你好' -and $swap.direction.source -eq 'en' -and $swap.direction.target -eq 'zh-CN') "$($swap.text) / $($swap.result)"
   foreach ($pair in @(@('fr','Bonjour'),@('de','Hallo'),@('ja','こんにちは'),@('ko','안녕하세요'),@('es','Hola'),@('ru','Привет'))) {
     [void](Invoke-UxCommand @{type='lookup-check';source='en';target=$pair[0]})
@@ -56,7 +56,8 @@ function Check-Directions {
 }
 function Check-Bilingual {
   Open-UxPage 'video'
-  [void](Find-UxElement $main '开始实时翻译')
+  [void](Find-UxElement $main '实时翻译来源')
+  [void](Find-UxElement $main '视频字幕原文语言')
   Save-UxShot $main 'video'
   $slot='caption-translation'
   $state=Invoke-UxCommand @{type=$slot;action='voice'}

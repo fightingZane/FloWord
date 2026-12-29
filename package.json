@@ -16,6 +16,8 @@
     "native:test:input": "node windows/tests/run.mjs --input",
     "native:test:accept": "node windows/tests/run.mjs --accept",
     "native:test:popups": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1",
+    "native:test:audio": "dotnet run --project windows/tests/SpeechAudioChecks/SpeechAudioChecks.csproj -c Release",
+    "native:test:speech": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -LocalSpeech",
     "native:test:translation": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -Translation",
     "native:test:pdf": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -PdfOnly",
     "native:test:word-context": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -WordContext",

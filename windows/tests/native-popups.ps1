@@ -3,6 +3,7 @@ param(
   [string]$Exe = '',
   [string]$Out = 'test-results/native/popups',
   [switch]$WordContext,
+  [switch]$LocalSpeech,
   [switch]$Translation,
   [switch]$PdfOnly,
   [switch]$Fast,
@@ -31,7 +32,7 @@ $env:FLOWWORD_NATIVE_TEST = '1'
 $env:FLOWWORD_NATIVE_SYNTHETIC_INPUT = '1'
 $env:FLOWWORD_NATIVE_NO_ACTIVATE = '1'
 $env:FLOWWORD_NATIVE_TEST_SIGNAL = $SignalName
-if ($WordContext -or $Translation -or $PdfOnly) { $env:FLOWWORD_NATIVE_TEST_HOTKEYS='isolated' }
+if ($LocalSpeech -or $WordContext -or $Translation -or $PdfOnly) { $env:FLOWWORD_NATIVE_TEST_HOTKEYS='isolated' }
 
 
 function Require($condition, $message) { if (!$condition) {throw $message} }
@@ -82,7 +83,7 @@ function Open-SubtitleSample($line) {
   $movie = Invoke-UxCommand @{type='subtitle-action';action='load-file';path=$source;position=2.0}
   if (!$movie.ok) { throw "无法打开测试字幕 $line" }
   $card=Get-UxWindow $p 'FloWord 卡片' 5
-  if ($WordContext -or $Translation -or $PdfOnly) { [void][UiShot]::Behind([IntPtr]$card.Current.NativeWindowHandle) }
+  if ($LocalSpeech -or $WordContext -or $Translation -or $PdfOnly) { [void][UiShot]::Behind([IntPtr]$card.Current.NativeWindowHandle) }
   return $card
 }
 function Set-ReadingText($window, $value) {
@@ -437,7 +438,7 @@ try {
 
   $p = Start-Process -FilePath $Exe -WindowStyle Hidden -PassThru
   $main=Get-UxWindow $p 'FloWord' 30
-  if ($WordContext -or $Translation -or $PdfOnly) { [void][UiShot]::Behind([IntPtr]$main.Current.NativeWindowHandle) }
+  if ($LocalSpeech -or $WordContext -or $Translation -or $PdfOnly) { [void][UiShot]::Behind([IntPtr]$main.Current.NativeWindowHandle) }
   Start-Sleep -Seconds 2
   [void](Invoke-UxCommand @{type='resize-main';width=1780;height=1410})
   Open-UxPage 'settings' 'language'
@@ -449,7 +450,10 @@ try {
   [void](Invoke-UxCommand @{type='settings';patch=@{'flowword.onlineTranslation.v1'=$true;'native.explain'=@{direct=$true}}})
   $provider = Invoke-UxCommand @{type='engine';message=@{type='DESKTOP_PROVIDER_SAVE';config=@{mode='cloud';protocol='chat-completions';endpoint=$endpoint;model='fixture';apiKey='fixture-only'}}}
   Require $provider.ok "本机模拟翻译服务配置失败 $($provider.error)"
-  if ($Translation -or $PdfOnly) {
+  if ($LocalSpeech) {
+    . (Join-Path $PSScriptRoot 'native-speech.ps1')
+    Test-LocalSpeech
+  } elseif ($Translation -or $PdfOnly) {
     . (Join-Path $PSScriptRoot 'native-reading.ps1')
     if ($Translation) { Check-Directions; Check-Bilingual }
     if ($PdfOnly) { Check-Pdf }

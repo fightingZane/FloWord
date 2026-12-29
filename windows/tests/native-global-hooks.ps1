@@ -235,11 +235,11 @@ try {
   if (-not $dataProbe.ok -or -not $dataProbe.denied -or $dataProbe.backup.version -ne 5 -or $dataProbe.history[0].context.time -ne 12.5 -or $dataProbe.backup.archive.sources[0].id -ne 'desktop:msedge' -or $dataProbe.csv -notmatch '<b>advantage</b>' -or $dataProbe.jpegBytes -le 0 -or $dataProbe.jpegBytes -gt 61440 -or $dataProbe.liveLines.Count -ne 1) { throw "来源、Anki 小图 / CSV 或实时字幕断句异常：$($dataProbe | ConvertTo-Json -Depth 8 -Compress)" }
   $cases.Add('桌面来源进入最近学习和 v5 归档；Anki 关闭时拒绝访问，收藏小图 ≤ 60 KB，CSV 原句标注正确；实时字幕忽略未完成句')
 
-  # 实时辅助字幕：听写卡片展示、记录 live-captions 来源（系统真实 LiveCaptions 需英文语音包）
+  # 本地听写：听写卡片展示、记录 live-captions 来源（使用合成文字）
   $liveCard = Hook @{ type = 'subtitle-action'; action = 'present-live'; sentence = 'Live captions make audio learning much easier.' } 20
   if (-not $liveCard.open -or $liveCard.text -notmatch 'Live captions make audio learning') { throw "实时字幕送入字幕卡失败：$($liveCard | ConvertTo-Json -Compress)" }
   [void](Hook @{ type = 'subtitle-action'; action = 'resume' } 20)
-  $cases.Add('实时辅助字幕：定稿句断句过滤 + 送入字幕卡展示（系统实机语音流需本机启用英文实时字幕包）')
+  $cases.Add('本地听写：定稿句断句过滤 + 送入字幕卡展示（使用合成文字）')
 
   if ($AllowClipboard) {
   # 剪贴板翻译（文字 + 图片）、自动翻译复制的英文（英文弹出工具条 / 中文忽略 / 自写忽略）、静默识别（复制且不弹结果卡）
@@ -546,13 +546,13 @@ fs.writeFileSync(process.argv[2], Buffer.concat([ebml, segment]));
   }
   $cases.Add('阶段二（本地字幕文件与内嵌轨道）：SRT/VTT/ASS 双语去中文/MKV 内嵌轨道解析、跨片段整句组装（3.0s–6.4s）、上下句切换与 0.5s 偏移记忆均通过')
 
-  # 阶段三：实时辅助字幕记录媒体时间范围
+  # 阶段三：本地听写记录媒体时间范围
   $liveTimed = Hook @{ type = 'subtitle-action'; action = 'live-ingest'; raw = 'First sentence finished. So I bought more than expected'; position = 42.5 } 20
   [void](Hook @{ type = 'subtitle-action'; action = 'resume' } 15)
-  if (-not $liveTimed.ok -or $liveTimed.source -ne 'live' -or $liveTimed.sourceLabel -ne '实时辅助字幕' -or -not $liveTimed.timeline.exact -or $liveTimed.text -notmatch 'So I bought more') {
+  if (-not $liveTimed.ok -or $liveTimed.source -ne 'live' -or $liveTimed.sourceLabel -ne '本地听写' -or -not $liveTimed.timeline.exact -or $liveTimed.text -notmatch 'So I bought more') {
     throw "实时字幕带时间范围捕获异常：$($liveTimed | ConvertTo-Json -Depth 6 -Compress)"
   }
-  $cases.Add('阶段三（实时辅助字幕兜底）：定稿与正在说句子记录精确媒体时间范围并标明「实时辅助字幕」来源')
+  $cases.Add('阶段三（本地听写兜底）：定稿与正在说句子记录精确媒体时间范围并标明「本地听写」来源')
 
   # 阶段四：OCR 兜底修复（「So I bought more」不再被误认成「SO | bought more」）
   $ocrQ = Hook @{ type = 'ocr-quality'; bad = 'SO | bought more'; good = 'So I bought more' } 15
