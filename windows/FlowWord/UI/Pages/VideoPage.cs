@@ -132,7 +132,7 @@ internal sealed class VideoPage : AppPage
         if (installing is null)
             info.Text = needModel ? "首次使用需从 Hugging Face 下载 59.7 MB 多语言模型。"
                 : file ? "跟随当前字幕文件或选择本机字幕，按时间轴预译后两句。"
-                : active ? "拖动字幕可移动。移入字幕条，随时更换语言和不透明度。"
+                : active ? "拖动字幕可移动，移入调语言和不透明度。点星收藏，再点练这句。"
                 : "本地识别已就绪。左边选说话的语言，右边选译文。";
         var label = installing is not null ? "取消下载" : needModel ? "安装语音模型" : active ? "停止实时翻译" : "开始实时翻译";
         var glyph = active || installing is not null ? "\uE71A" : needModel ? "\uE896" : "\uE768";

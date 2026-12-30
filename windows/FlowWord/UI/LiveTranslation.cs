@@ -11,7 +11,7 @@ using Windows.Storage.Pickers;
 namespace FlowWord.UI;
 
 // 独立的连续翻译会话不控制播放器，不写入查词历史。按钮、关闭窗口和程序退出共用 Stop。
-internal static class LiveTranslation
+internal static partial class LiveTranslation
 {
     private static Strip? strip;
     private static CaptionTranslator? translator;
@@ -131,7 +131,7 @@ internal static class LiveTranslation
         previousIndex = index;
         last = index >= 0 ? cues[index].Text : "";
         future = cues.Skip(lo).Take(2).Select(c => c.Text).ToArray();
-        translator?.Show(last, strip!.Direction, future);
+        translator?.Show(last, strip!.Direction, future, newCue: true);
         if (index < 0) strip?.Render("", "", lo == cues.Length ? "字幕已结束" : "等待下一句");
     }
 
@@ -264,7 +264,7 @@ internal static class LiveTranslation
         return state;
     }
 
-    private sealed class Strip : FloatWindow
+    private sealed partial class Strip : FloatWindow
     {
         private readonly DirectionPicker direction = new("native.captionDirection", "实时字幕", compact: true);
         private readonly TextBlock source = Ui.Text("", 16);
@@ -292,7 +292,7 @@ internal static class LiveTranslation
 
         public Strip() : base("FloWord 实时翻译字幕", false, true)
         {
-            direction.Input = () => last;
+            direction.Input = () => history.Held ? history.Visible.Original : last;
             direction.Changed += _ => NewDirection();
             var grip = Ui.Row(7, Ui.Icon("\uE76F", 14), status);
             grip.MinWidth = 88;
@@ -307,15 +307,16 @@ internal static class LiveTranslation
             next = Ui.IconButton("\uE72A", "下一句字幕", () => Step(1), 14);
             hold = Ui.IconButton("\uE769", "停留在这句", ToggleHold, 14);
             copy = Ui.IconButton("\uE8C8", "复制当前双语字幕", CopyVisible, 14);
-            var tools = Ui.Row(3, back, hold, next, copy, opacity, opacityLabel, close);
+            study = Ui.IconButton("\uE734", "收藏当前字幕", SaveOrPractice, 15);
+            var tools = Ui.Row(3, back, hold, next, study, copy, opacity, opacityLabel, close);
             var toolbar = Ui.WithAction(direction.Root, tools, 7);
             line.SizeChanged += (_, e) =>
             {
-                bool small = e.NewSize.Width < 620;
+                bool small = e.NewSize.Width < 686;
                 grip.MinWidth = small ? 20 : 84;
                 status.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
                 opacity.Width = small ? 60 : 90;
-                opacityLabel.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
+                opacityLabel.Visibility = e.NewSize.Width < 742 ? Visibility.Collapsed : Visibility.Visible;
             };
             opacityLabel.VerticalAlignment = VerticalAlignment.Center;
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -435,7 +436,10 @@ internal static class LiveTranslation
 
         public void Render(string text, string result, string hint)
         {
-            history.Receive(text, result, hint, !speech || speechFinal);
+            var pair = CurrentDirection().Resolve(text);
+            double? seconds = !speech && previousIndex >= 0 && previousIndex < cues.Length ? cues[previousIndex].Start : null;
+            history.Receive(text, result, hint, !speech || speechFinal, new(pair.Source, pair.Target, speech, seconds));
+            CheckLateTranslation();
             PaintCaption();
         }
 
@@ -444,6 +448,7 @@ internal static class LiveTranslation
         {
             feedback++;
             history.Clear();
+            ClearStudy();
             PaintCaption();
         }
 
@@ -465,14 +470,14 @@ internal static class LiveTranslation
             var item = history.Visible;
             // 通过键盘或辅助功能进入回看时，指针可能已离开悬浮窗。
             if (history.Held) { idle.Stop(); Controls(true); }
-            status.Text = history.Held ? "回看中" : caption;
+            PaintStudy(item);
             if (source.Text != item.Original)
             {
                 source.Text = item.Original;
                 read.ChangeView(null, 0, null, true);
             }
             translated.Text = item.Translation.Length > 0 ? item.Translation : item.Hint;
-            direction.Preview(item.Original, speech && !history.Held ? detectedSpeech : TextDirection.Auto);
+            direction.Preview(item.Original, item.Origin.Source ?? TextDirection.Auto);
             ToolTipService.SetToolTip(translated, item.Hint.Length > 0 && item.Translation.Length > 0 ? item.Hint : null);
             back.IsEnabled = history.CanGoBack;
             next.IsEnabled = history.CanGoForward;
@@ -529,6 +534,7 @@ internal static class LiveTranslation
             {
                 ["original"] = source.Text, ["translation"] = translated.Text, ["x"] = AppWindow.Position.X,
                 ["held"] = history.Held, ["savedLines"] = history.Count, ["copyText"] = history.Visible.CopyText,
+                ["seconds"] = history.Visible.Origin.Seconds, ["studyCount"] = favorites.Count,
                 ["controls"] = line.Visibility == Visibility.Visible, ["height"] = AppWindow.Size.Height,
                 ["alpha"] = (int)alpha, ["direction"] = direction.Value.ToJson(), ["visible"] = IsOpen,
             };
