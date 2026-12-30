@@ -157,6 +157,7 @@ internal static partial class LiveTranslation
 
     private static void OnSettingsChanged(JsonObject patch)
     {
+        if (patch.ContainsKey(CinemaKey) || patch.ContainsKey(SizeKey)) strip?.ReloadStyle();
         if (patch.ContainsKey("flowword.onlineTranslation.v1") && !App.Settings.Flag("flowword.onlineTranslation.v1"))
         {
             Stop();
@@ -311,13 +312,15 @@ internal static partial class LiveTranslation
             Ui.AutomationName(opacity, "字幕不透明度");
             opacity.Value = App.Settings.Get("native.captionOpacity") is JsonValue raw && raw.TryGetValue<int>(out var n) ? Math.Clamp(n,35,100) : 90;
             opacityLabel.MinWidth = 36;
-            opacity.ValueChanged += (_, _) => ApplyOpacity(true);
+            opacity.ValueChanged += (_, _) => { if (!configuring) ApplyOpacity(true); };
             back = Ui.IconButton("\uE72B", "上一句字幕", () => Step(-1), 14);
             next = Ui.IconButton("\uE72A", "下一句字幕", () => Step(1), 14);
             hold = Ui.IconButton("\uE769", "停留在这句", ToggleHold, 14);
             copy = Ui.IconButton("\uE8C8", "复制当前双语字幕", CopyVisible, 14);
             study = Ui.IconButton("\uE734", "收藏当前字幕", SaveOrPractice, 15);
-            var tools = Ui.Row(3, back, hold, next, study, copy, opacity, opacityLabel, close);
+            exportButton = Ui.IconButton("\uE74E", "导出本次字幕 TXT / SRT", () => _ = Export(owner: Hwnd), 14);
+            UpdateExport();
+            var tools = Ui.Row(2, back, hold, next, study, copy, exportButton, opacity, opacityLabel, close);
             var toolbar = Ui.WithAction(direction.Root, tools, 7);
             line.SizeChanged += (_, e) =>
             {
@@ -339,7 +342,9 @@ internal static partial class LiveTranslation
             timing = Ui.Row(8, play, clock, Ui.Button("− 5 秒", null, () => adjustment = Math.Max(-manual.Elapsed.TotalSeconds, adjustment - 5)),
                 Ui.Button("+ 5 秒", null, () => adjustment += 5));
             source.TextAlignment = translated.TextAlignment = TextAlignment.Center;
-            var words = Ui.Stack(4, source, reading, translated);
+            words.Children.Add(SubtitleLine(source, sourceShadow));
+            words.Children.Add(reading);
+            words.Children.Add(SubtitleLine(translated, translationShadow));
             words.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
             read = new ScrollViewer { Content = words, HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var layout = new Grid { RowSpacing = 6 };
@@ -390,7 +395,7 @@ internal static partial class LiveTranslation
                 if (IsOpen && !Placing && args.DidPositionChange)
                     lastPosition = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
             };
-            Theme.Changed += () => DispatcherQueue.TryEnqueue(ApplyTheme);
+            Theme.Changed += () => DispatcherQueue.TryEnqueue(() => StyleCaptions(IsOpen));
             ApplyTheme();
         }
 
@@ -402,7 +407,7 @@ internal static partial class LiveTranslation
             var size = AppWindow.Size;
             var (_, area, scale) = Win32.MonitorAt(new Win32.POINT { X = at.X + size.Width / 2, Y = at.Y + 12 });
             if (!visible) fullHeight = size.Height;
-            var height = visible ? fullHeight : Math.Max((int)(86 * scale), size.Height - (int)Math.Round((line.ActualHeight + 6) * scale));
+            var height = visible ? fullHeight : Math.Max((int)((cinema ? 74 : 86) * scale), size.Height - (int)Math.Round((line.ActualHeight + 6) * scale));
             height = Math.Min(area.Height, height);
             line.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             var top = Math.Clamp(at.Y + size.Height - height, area.Top, area.Bottom - height);
@@ -411,8 +416,19 @@ internal static partial class LiveTranslation
             finally { Placing = false; }
         }
 
+        public void ReloadStyle() => StyleCaptions(true);
+
         private void ApplyTheme()
         {
+            if (cinema)
+            {
+                background.RequestedTheme = ElementTheme.Dark;
+                background.Background = Theme.Paint("#101116");
+                source.Foreground = Theme.Paint("#E1E6F0");
+                translated.Foreground = Theme.Paint("#FFFFFF");
+                status.Foreground = opacityLabel.Foreground = clock.Foreground = Theme.Paint("#D4D8DD");
+                return;
+            }
             Theme.Apply(background);
             background.Background = Ui.Res("SolidBackgroundFillColorBaseBrush");
             source.Foreground = Ui.Res("TextFillColorPrimaryBrush");
@@ -430,14 +446,16 @@ internal static partial class LiveTranslation
         public void Present(string label)
         {
             ClearHistory();
+            UpdateExport();
             caption = label;
             line.Visibility = Visibility.Visible;
+            StyleCaptions(false);
             hovering = false;
             var (_, area, scale) = lastPosition is { } lastRect
                 ? Win32.MonitorAt(new Win32.POINT { X = lastRect.X + lastRect.Width / 2, Y = lastRect.Y + 20 })
                 : Win32.CursorMonitor();
             var width = Math.Min(area.Width, Math.Max((int)(580 * scale), lastPosition?.Width ?? (int)(800 * scale)));
-            var height = Math.Min(area.Height, (int)((timing.Visibility == Visibility.Visible ? 183 : 144) * scale));
+            var height = Math.Min(area.Height, (int)(PreferredHeight * scale));
             var x = Math.Clamp(lastPosition?.X ?? area.Left + (area.Width - width) / 2, area.Left, area.Right - width);
             var y = Math.Clamp(lastPosition?.Y ?? area.Bottom - height - (int)(24 * scale), area.Top, area.Bottom - height);
             Render("", "", speech ? "正在载入本地语音模型…" : "等待字幕");
@@ -461,7 +479,7 @@ internal static partial class LiveTranslation
         {
             feedback++;
             history.Clear();
-            transcript.NewDirection();
+            shelf.Active?.NewDirection();
             ClearStudy();
             PaintCaption();
         }
@@ -492,6 +510,7 @@ internal static partial class LiveTranslation
                 read.ChangeView(null, 0, null, true);
             }
             translated.Text = item.Translation.Length > 0 ? item.Translation : item.Hint;
+            Shadows();
             direction.Preview(item.Original, item.Origin.Source ?? TextDirection.Auto);
             ToolTipService.SetToolTip(translated, item.Hint.Length > 0 && item.Translation.Length > 0 ? item.Hint : null);
             back.IsEnabled = history.CanGoBack;
@@ -530,9 +549,10 @@ internal static partial class LiveTranslation
             Win32.SetWindowLong(Hwnd, Win32.GWL_EXSTYLE, Win32.GetWindowLong(Hwnd, Win32.GWL_EXSTYLE) | Win32.WS_EX_LAYERED);
             SetLayeredWindowAttributes(Hwnd, 0, (byte)Math.Round(value * 2.55), 2);
             if (!persist) return;
+            var opacityKey = OpacityKey;
             saving?.Cancel();
             using var update = saving = new CancellationTokenSource();
-            try { await Task.Delay(200, update.Token); await App.Settings.Set("native.captionOpacity", JsonValue.Create(value)); }
+            try { await Task.Delay(200, update.Token); await App.Settings.Set(opacityKey, JsonValue.Create(value)); }
             catch (OperationCanceledException) { }
             catch (Exception) { App.Shell?.Notice("未能保存字幕不透明度", true); }
             finally { if (saving == update) saving = null; }

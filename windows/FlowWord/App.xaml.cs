@@ -88,7 +88,7 @@ public partial class App : Application
             var ballVisible = (Settings.Get("desktopBall") as JsonObject)?["visible"]?.GetValue<bool>() != false;
             var items = new List<(int, string)> { (1, "打开 FloWord"), (2, "框选翻译\t" + string.Join("+", Core.Hotkeys.Display(Hotkeys.Shortcut("capture")))), (3, "查词与翻译"), (4, "单词本"), (7, "视频字幕"), (8, "屏幕取词"), (0, ""), (5, ballVisible ? "隐藏悬浮球" : "显示悬浮球"), (6, "设置"), (0, "") };
             if (UpdateService.State == UpdateService.Phase.Ready && UpdateService.Latest is { } ready) items.Add((10, $"重启并更新到 {ready.Version}"));
-            items.Add((9, "退出 FloWord"));
+            items.Add((9, PendingItems.Length > 0 ? $"退出 FloWord（有{PendingItems}）" : "退出 FloWord"));
             Host.ShowMenu(items);
             return;
         }
@@ -102,9 +102,38 @@ public partial class App : Application
             case 6: Shell?.Open("settings"); break;
             case 7: Shell?.Open("video"); break;
             case 8: Shell?.Open("screen"); break;
-            case 9: Quit(); break;
-            case 10: UpdateService.InstallNow(); break;
+            case 9:
+            case 10:
+                RequestExit(id == 10);
+                break;
         }
+    }
+
+    private static string PendingItems => (LiveTranslation.HasPendingExport, Shell?.HasBookDrafts == true) switch
+    {
+        (true, true) => "未导出字幕和词本草稿",
+        (true, false) => "未导出字幕",
+        (false, true) => "词本草稿",
+        _ => ""
+    };
+
+    internal static void RequestExit(bool update)
+    {
+        void Finish() { if (update) UpdateService.InstallNow(); else Quit(); }
+        var pending = PendingItems;
+        if (pending.Length == 0) { Finish(); return; }
+        var options = new List<(int, string, bool)>();
+        if (LiveTranslation.HasPendingExport) options.Add((7, LiveTranslation.Exporting ? "字幕导出中，请稍候" : "返回视频字幕页导出", false));
+        if (Shell?.HasBookDrafts == true) options.Add((4, "返回单词本保存草稿", false));
+        if (!LiveTranslation.Exporting)
+            options.Add((9, $"放弃{pending}并{(update ? "更新" : "退出")}", false));
+        options.Add((11, "取消", false));
+        Host.ShowMenu(options, choice =>
+        {
+            if (choice == 7) Shell?.Open("video");
+            else if (choice == 4) Shell?.Open("wordbook");
+            else if (choice == 9 && !LiveTranslation.Exporting && PendingItems == pending) Finish();
+        });
     }
 
     // 主窗口和托盘退出时在原 UI 线程主动释放所有权，更新后的进程无需等待系统回收旧句柄

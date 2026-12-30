@@ -7,6 +7,7 @@ internal sealed class WordbookDrafts
     internal sealed record Draft(long Version, Fields Values);
 
     private readonly Dictionary<string, Draft> drafts = new(StringComparer.Ordinal);
+    internal bool HasChanges => drafts.Count != 0;
 
     internal Draft? Find(string id) => drafts.GetValueOrDefault(id);
     internal bool Contains(string id) => drafts.ContainsKey(id);

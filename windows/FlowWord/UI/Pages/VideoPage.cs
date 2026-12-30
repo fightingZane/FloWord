@@ -10,10 +10,12 @@ namespace FlowWord.UI.Pages;
 // 常用开关通过 FeatureOptions 与「设置 → 功能选项」双向同步
 internal sealed partial class VideoPage : AppPage
 {
-    private readonly StackPanel root = Ui.Stack(18);
+    private readonly StackPanel root = Ui.Stack(14);
+    private readonly StackPanel installFailure = new() { Visibility = Visibility.Collapsed };
     private readonly StackPanel statusCard = Ui.Stack(8);
     private readonly StackPanel recent = Ui.Stack(6);
     private readonly Button liveToggle, stream;
+    private readonly Expander connections;
     private readonly TextBlock info = Ui.Body2("");
     private readonly DirectionPicker languages = new("native.captionDirection", "视频字幕", compact: true);
     private CancellationTokenSource? installing;
@@ -42,7 +44,16 @@ internal sealed partial class VideoPage : AppPage
             Ui.Wrap(8, source, languages.Root, stream),
             Ui.Caption("只在本机识别所选设备的播放声音。联网翻译会发送字幕文字，可能计费。"));
         root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 156), 20));
+        root.Children.Add(installFailure);
         root.Children.Add(AudioOptions());
+        var cinema = FeatureOptions.BoundToggle(LiveTranslation.CinemaKey, () => App.Settings.Flag(LiveTranslation.CinemaKey),
+            on => App.Settings.Set(LiveTranslation.CinemaKey, JsonValue.Create(on)), "电影字幕");
+        var font = FeatureOptions.BoundCombo(LiveTranslation.SizeKey, () => LiveTranslation.Size.ToString(),
+            value => App.Settings.Set(LiveTranslation.SizeKey, JsonValue.Create(value)), "字幕字号", 96,
+            ("16", "16"), ("18", "18"), ("20", "20"), ("22", "22"), ("24", "24"), ("28", "28"), ("32", "32"));
+        root.Children.Add(Ui.Fold("字幕外观", Ui.Stack(6,
+            Ui.SettingRow("\uE714", "电影字幕", "半透明深底、白字投影、紧凑行距。悬浮条的不透明度按风格分别记忆。", cinema),
+            Ui.SettingRow("\uE8D2", "译文字号", "原文同步缩放", font))));
         root.Children.Add(Ui.Wrap(8, Ui.Strong("点悬浮球暂停查词", 15), player, replay));
         var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
         var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
@@ -52,14 +63,30 @@ internal sealed partial class VideoPage : AppPage
         root.Children.Add(corrections.Root);
         var record = new CheckBox { Content = "本次保留字幕供导出", IsChecked = LiveTranslation.KeepTranscript };
         var export = Ui.Button("导出 TXT / SRT", click: () => _ = LiveTranslation.Export());
-        var drop = Ui.Caption("从勾选起记录，关闭前导出。语音时间为估算，关闭或取消勾选即清空。");
+        var drop = Ui.Caption("从勾选起记录文字，语音时间为估算。停止后仍可导出，退出应用后清空。");
+        var finished = Ui.Stack(6);
         void ShowTranscript()
         {
             record.IsChecked = LiveTranslation.KeepTranscript;
             export.Visibility = drop.Visibility = LiveTranslation.KeepTranscript ? Visibility.Visible : Visibility.Collapsed;
+            finished.Children.Clear();
+            if (LiveTranslation.Finished.Count == 0) return;
+            finished.Children.Add(Ui.Strong("可导出的字幕", 15));
+            foreach (var item in LiveTranslation.Finished)
+            {
+                var remove = Ui.IconButton("\uE74D", "移除这份记录", () => { }, 14);
+                var confirm = new Flyout();
+                confirm.Content = Ui.Stack(8, Ui.Body2("移除这份字幕记录？已导出的文件不受影响。"),
+                    Ui.Button("确认移除", click: () => { confirm.Hide(); LiveTranslation.Forget(item); }));
+                remove.Flyout = confirm;
+                var label = Ui.Stack(2, Ui.Strong($"{item.Started:MM/dd HH:mm:ss}  ·  {item.Count} 句", 14),
+                    Ui.Caption(item.Unsaved ? "尚未导出 · 退出应用前请保存" : "已导出 · 仍可另存其他格式"));
+                var save = Ui.Button("导出", "\uE74E", () => _ = LiveTranslation.Export(item), accent: item.Unsaved);
+                finished.Children.Add(Ui.Card(Ui.WithAction(label, Ui.Row(6, save, remove)), 12));
+            }
         }
-        record.Click += (_, _) => { LiveTranslation.Keep(record.IsChecked == true); ShowTranscript(); };
-        root.Children.Add(Ui.Stack(2, Ui.Wrap(8, record, export), drop));
+        record.Click += (_, _) => LiveTranslation.Keep(record.IsChecked == true);
+        root.Children.Add(Ui.Stack(2, Ui.Wrap(8, record, export), drop, finished));
         ShowTranscript();
         root.Children.Add(Ui.Stack(8, Ui.Strong("最近字幕", 16), recent));
         var rows = FeatureOptions.VideoRows(full: false);
@@ -67,7 +94,8 @@ internal sealed partial class VideoPage : AppPage
         var switches = Ui.Stack(8);
         foreach (var row in rows.Skip(1)) switches.Children.Add(row);
         root.Children.Add(Ui.Fold("悬浮球与播放器设置", switches));
-        root.Children.Add(Ui.Fold("字幕来源与连接状态", statusCard));
+        connections = Ui.Fold("字幕来源与连接状态", statusCard);
+        root.Children.Add(connections);
 
         Content = Ui.PageScroll(root, 880);
 
@@ -87,7 +115,7 @@ internal sealed partial class VideoPage : AppPage
             languages.Set(TextDirection.Read("native.captionDirection"));
             LiveCaptionMode.Changed += RefreshStatus;
             LiveTranslation.Changed += RefreshStatus;
-            LiveTranslation.Changed += ShowTranscript;
+            LiveTranslation.RecordsChanged += ShowTranscript;
             ShowTranscript();
             BrowserBridge.StatusChanged += bridgeHandler;
             App.Settings.Changed += settingsHandler;
@@ -99,7 +127,7 @@ internal sealed partial class VideoPage : AppPage
         {
             LiveCaptionMode.Changed -= RefreshStatus;
             LiveTranslation.Changed -= RefreshStatus;
-            LiveTranslation.Changed -= ShowTranscript;
+            LiveTranslation.RecordsChanged -= ShowTranscript;
             BrowserBridge.StatusChanged -= bridgeHandler;
             App.Settings.Changed -= settingsHandler;
             App.Engine.Event -= engineHandler;
@@ -108,6 +136,16 @@ internal sealed partial class VideoPage : AppPage
 
     public override void Shown(object? parameter)
     {
+        if (parameter is "web")
+        {
+            connections.IsExpanded = true;
+            DispatcherQueue.TryEnqueue(() => { if (connections.IsLoaded) connections.StartBringIntoView(); });
+        }
+        if (parameter is "audio")
+        {
+            if (source.IsEnabled) source.SelectedIndex = 0;
+            DispatcherQueue.TryEnqueue(() => { if (stream.IsLoaded) stream.StartBringIntoView(); });
+        }
         RefreshStatus();
         _ = RefreshRecent();
     }
@@ -120,6 +158,7 @@ internal sealed partial class VideoPage : AppPage
             await LiveTranslation.Toggle(source.SelectedIndex == 1, languages.Value);
             return;
         }
+        installFailure.Visibility = Visibility.Collapsed;
         using var operation = installing = new CancellationTokenSource();
         RefreshControls();
         try
@@ -134,7 +173,18 @@ internal sealed partial class VideoPage : AppPage
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
         catch (Exception)
         {
-            App.Shell?.Notice("模型下载或校验失败，请检查网络和可用空间后重试。字幕文件仍可使用。", true);
+            installFailure.Children.Clear();
+            var mirror = useMirror.IsChecked != true;
+            var retry = Ui.Button(mirror ? "改用 HF-Mirror 重试" : "改用官方源重试", click: async () =>
+            {
+                if (installing is not null || SpeechModel.Present || LiveTranslation.Active) return;
+                useMirror.IsChecked = mirror;
+                await StartOrInstall();
+            });
+            installFailure.Children.Add(Ui.Card(Ui.Stack(8, Ui.Strong("语音模型未能安装", 15),
+                Ui.Body2("可换源重试，或导入已下载的模型。HF-Mirror 是第三方镜像，安装前会验证文件完整性。"),
+                Ui.Wrap(8, retry, Ui.Button("导入本地文件", click: () => _ = ImportSpeechModel()))), 14));
+            installFailure.Visibility = Visibility.Visible;
         }
         finally { installing = null; RefreshStatus(); }
     }
@@ -142,6 +192,7 @@ internal sealed partial class VideoPage : AppPage
     private void RefreshControls()
     {
         bool active = LiveTranslation.Active, file = source.SelectedIndex == 1;
+        if (SpeechModel.Present || active || file) installFailure.Visibility = Visibility.Collapsed;
         var needModel = !file && !active && !SpeechModel.Present;
         source.IsEnabled = !active && installing is null;
         useMirror.IsEnabled = needModel && installing is null;

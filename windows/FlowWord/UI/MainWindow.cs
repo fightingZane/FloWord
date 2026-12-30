@@ -23,6 +23,7 @@ internal sealed class MainWindow : Window
     private readonly SolidColorBrush navStroke = new();
     private readonly Dictionary<string, AppPage> pages = new();
     private readonly WordbookDrafts bookDrafts = new();
+    internal bool HasBookDrafts => bookDrafts.HasChanges;
     internal DeletionBar Deletions { get; } = new();
     private string current = "";
     private readonly InfoBar notice = new() { IsOpen = false, Margin = new Thickness(36, 8, 36, 0), IsClosable = true };
