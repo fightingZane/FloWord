@@ -22,6 +22,8 @@ internal sealed class MainWindow : Window
     private readonly SolidColorBrush darkContent = new(), lightContent = new();
     private readonly SolidColorBrush navStroke = new();
     private readonly Dictionary<string, AppPage> pages = new();
+    private readonly WordbookDrafts bookDrafts = new();
+    internal DeletionBar Deletions { get; } = new();
     private string current = "";
     private readonly InfoBar notice = new() { IsOpen = false, Margin = new Thickness(36, 8, 36, 0), IsClosable = true };
     private readonly Dictionary<string, NavigationViewItem> items = new();
@@ -120,7 +122,7 @@ internal sealed class MainWindow : Window
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        body.Children.Add(notice); Grid.SetRow(host, 1); body.Children.Add(host);
+        body.Children.Add(Ui.Stack(0, Deletions, notice)); Grid.SetRow(host, 1); body.Children.Add(host);
         nav.Content = body;
         Grid.SetRow(nav, 1); root.Children.Add(nav);
         Content = root; App.Trace("main: content set");
@@ -194,7 +196,7 @@ internal sealed class MainWindow : Window
             page = tag switch
             {
                 "lookup" => new LookupPage(),
-                "wordbook" => new WordbookPage(),
+                "wordbook" => new WordbookPage(bookDrafts),
                 "review" => new ReviewPage(),
                 "video" => new VideoPage(),
                 "screen" => new ScreenTextPage(),
