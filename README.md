@@ -22,8 +22,9 @@
 
 ## Windows 源码版
 
-- **查词与翻译**　中外双向翻译，支持交换语言。查词历史可按原文或译文搜索。
-- **[悬浮双语字幕](website/assets/live.png)**　[Whisper](windows/README.md) 在本机识别电脑声音，同一条字幕中选择原文与译文语言。也可加载字幕文件、拖动字幕条、调节不透明度。
+- **查词与翻译**　支持交换语言、离线用中文查英文，按原文、译文或语言搜索历史。
+- **[悬浮双语字幕](website/assets/live.png)**　[Whisper](windows/README.md) 在本机识别电脑声音，也可加载字幕文件。点星收藏正在看的那句，再点就能练。
+- **原句复习**　切出去查词，再回首页点「继续复习」。填空、听写和错题进度保留到退出应用。
 - **[PDF 对照阅读](website/assets/pdf.jpg)**　左边看原页，右边点段落翻译。全文翻译前先确认，可另存译文 PDF。
 
 体验以上功能和点词浮层，请[从源码构建](windows/README.md)。公开下载包的功能以 [Releases](https://github.com/fightingZane/FloWord/releases) 为准。
