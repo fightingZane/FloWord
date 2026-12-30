@@ -46,7 +46,16 @@ internal sealed class LookupInput
         preview.Visibility = Visibility.Collapsed;
         preview.MaxLines = 2;
         preview.TextTrimming = TextTrimming.CharacterEllipsis;
-        Root = Ui.Stack(6, Ui.WithAction(input, go, 8), preview);
+        var outline = new Border { CornerRadius = new CornerRadius(8), Child = go };
+        void ShowOutline()
+        {
+            outline.BorderBrush = go.IsEnabled ? null : Ui.Secondary;
+            outline.BorderThickness = new Thickness(1);
+            go.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        go.IsEnabledChanged += (_, _) => ShowOutline();
+        ShowOutline();
+        Root = Ui.Stack(6, Ui.WithAction(input, outline, 8), preview);
         input.TextChanged += (_, _) => OnChanged();
         input.KeyDown += (_, args) =>
         {

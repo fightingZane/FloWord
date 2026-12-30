@@ -41,6 +41,7 @@ internal sealed class ScreenTextPage : AppPage
             GlobalText.TestHover("resilient", new Win32.RECT { Left = point.X, Right = point.X + 12, Top = point.Y, Bottom = point.Y + 12 });
         });
         root.Children.Add(Ui.Wrap(10, clip, copy, hover));
+        root.Children.Add(Ui.Caption("框选时按 A 切换到提问。划词后按住 Shift 点「讲解」，可以自己写问题。"));
         root.Children.Add(new SenseChallenge().Element());
 
         var rows = FeatureOptions.ScreenTextRows(full: false);

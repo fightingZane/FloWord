@@ -31,6 +31,7 @@ internal sealed partial class SettingsPage : AppPage
     private readonly TextBlock providerStatus = Ui.Caption("");
     private readonly StackPanel cloudFields, cliFields;
     private readonly Border modelSection;
+    private readonly Dictionary<string, FrameworkElement> hotkeyRows = new();
     private readonly UIElement videoSection, screenSection, explainSection, browserSection, wordbookSection;
     private readonly UIElement updateCard;
     private readonly FontIcon updateIcon = Ui.Icon("", 28);
@@ -58,8 +59,10 @@ internal sealed partial class SettingsPage : AppPage
         cloudFields = Ui.Stack(10, ProviderPresets(), endpoint, Ui.Wrap(12, model, protocol), apiKey, prefetch);
         model.MinWidth = 220;
         cliFields = Ui.Stack(10, Ui.Body2("需要本机已安装 Node.js 与官方 Codex CLI，并用 ChatGPT 账户登录。点下面的按钮会在后台启动桥接，令牌只保存在本机。"), Ui.Button("启动本机桥接", "\uE768", () => _ = StartBridge()), cliConnection);
-        var actions = Ui.Row(8, Ui.Button("保存", "\uE74E", () => _ = SaveProvider(), accent: true), Ui.Button("测试连接", "\uE703", () => _ = TestProvider()), Ui.Button("清除密钥并关闭", "\uE74D", () => _ = ClearProvider()));
-        modelSection = Ui.Card(Ui.Stack(12, Ui.Row(12, Ui.Strong("翻译服务"), providerMode), cloudFields, cliFields, actions, providerStatus), 16);
+        var actions = Ui.Wrap(8, Ui.Button("保存", "\uE74E", () => _ = SaveProvider(), accent: true), Ui.Button("测试连接", "\uE703", () => _ = TestProvider()), Ui.Button("清除密钥并关闭", "\uE74D", () => _ = ClearProvider()));
+        modelSection = Ui.Card(Ui.Stack(12, Ui.Wrap(12, Ui.Strong("翻译服务"), providerMode), cloudFields, cliFields, actions, providerStatus), 16);
+        guide = ProviderGuide();
+        keywords[Add(guide)] = "设置向导 翻译方式 DeepSeek Codex MyMemory Ollama 本机 服务引导";
         Add(modelSection);
         keywords[Add(UsagePanel())] = "请求统计 成功 失败率 耗时 缓存命中";
         endpoint.TextChanged += (_, _) => UpdateLocalModel();
@@ -83,7 +86,10 @@ internal sealed partial class SettingsPage : AppPage
             ("mini-lookup", "迷你查词", "在其他应用上方快速查词，Esc 收起。可设置 Ctrl + Alt + K"),
             ("silent-ocr", "静默识别", "框选后只复制识别文字"),
         })
-            Add(Ui.SettingRow("\uE765", label, description, HotkeyEditor(action)));
+        {
+            hotkeyRows[action] = Ui.SettingRow("\uE765", label, description, HotkeyEditor(action));
+            Add(hotkeyRows[action]);
+        }
 
         // 4. 功能选项（按功能页分小节，与功能页双向同步）
         Category("features", "功能选项");
@@ -147,7 +153,7 @@ internal sealed partial class SettingsPage : AppPage
     {
         checkButton = Ui.Button("检查更新", "", () => _ = UpdateService.Check(user: true));
         downloadButton = Ui.Button("下载并安装", "", () => _ = UpdateService.Download(), accent: true);
-        restartButton = Ui.Button("立即重启并更新", "", UpdateService.InstallNow, accent: true);
+        restartButton = Ui.Button("立即重启并更新", "", () => App.RequestExit(update: true), accent: true);
         cancelButton = Ui.Button("取消下载", "", UpdateService.CancelDownload);
         var head = new Grid { ColumnSpacing = 16 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -356,9 +362,18 @@ internal sealed partial class SettingsPage : AppPage
         UIElement? scrollTo = null;
         switch (target)
         {
+            case "guide":
+                Select("translation");
+                guide.IsExpanded = true;
+                scrollTo = guide;
+                break;
             case "model":
                 Select("translation");
                 scrollTo = modelSection;
+                break;
+            case "hotkeys:mini-lookup" or "hotkeys:capture-ask":
+                Select("hotkeys");
+                scrollTo = hotkeyRows.GetValueOrDefault(target[8..]);
                 break;
             case "hotkeys":
                 Select("hotkeys");
@@ -432,8 +447,11 @@ internal sealed partial class SettingsPage : AppPage
 
     private async Task LoadProvider()
     {
+        var revision = ++providerRevision;
         var result = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_PROVIDER_GET" });
-        if (result["config"] is not JsonObject config) return;
+        if (revision != providerRevision || result["config"] is not JsonObject config) return;
+        hasSavedKey = (bool?)result["hasKey"] == true;
+        configuredEndpoint = config["endpoint"]?.ToString() ?? "";
         var mode = config["mode"]?.ToString() ?? "off";
         providerMode.SelectedItem = providerMode.Items.OfType<ComboBoxItem>().FirstOrDefault(item => item.Tag?.ToString() == mode) ?? providerMode.Items[0];
         endpoint.Text = mode == "codex-cli" ? "" : config["endpoint"]?.ToString() ?? ""; model.Text = config["model"]?.ToString() ?? "";
@@ -459,12 +477,24 @@ internal sealed partial class SettingsPage : AppPage
 
     private async Task Preset(string name)
     {
+        var revision = ++providerRevision;
         var result = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_PROVIDER_PRESET", ["name"] = name, ["protocol"] = (protocol.SelectedItem as ComboBoxItem)?.Tag?.ToString() });
-        if (result["preset"] is JsonObject preset) { endpoint.Text = preset["endpoint"]?.ToString() ?? ""; model.Text = preset["model"]?.ToString() ?? ""; apiKey.Password = ""; providerStatus.Text = "已填入预设，粘贴 API Key 后保存才生效"; }
+        if (revision == providerRevision && result["preset"] is JsonObject preset) { endpoint.Text = preset["endpoint"]?.ToString() ?? ""; model.Text = preset["model"]?.ToString() ?? ""; apiKey.Password = ""; providerStatus.Text = "已填入预设，粘贴 API Key 后保存才生效"; }
     }
 
     private async Task SaveProvider()
     {
+        var target = (providerMode.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        var next = target == "codex-cli" ? NetworkProxy.BridgeOrigin : endpoint.Text.Trim();
+        if (hasSavedKey && !string.Equals(next.TrimEnd('/'), configuredEndpoint.TrimEnd('/'), StringComparison.Ordinal))
+        {
+            var prompt = new ContentDialog
+            {
+                Title = "切换翻译服务？", Content = "应用只保留一份服务配置。保存会替换原来的连接信息，切回时可能需要重新填写密钥。",
+                PrimaryButtonText = "保存并切换", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close, XamlRoot = XamlRoot,
+            };
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+        }
         providerStatus.Text = "正在保存…";
         var request = new JsonObject { ["type"] = "DESKTOP_PROVIDER_SAVE", ["config"] = FormConfig() };
         if ((providerMode.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "codex-cli" && cliConnection.Text.Trim().Length > 0) request["cliConnection"] = cliConnection.Text.Trim();

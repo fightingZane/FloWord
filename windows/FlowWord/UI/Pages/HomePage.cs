@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 namespace FlowWord.UI.Pages;
 
 // 首页按任务排列。输入、框选与剪贴板可直接操作，复习和最近学习随本机数据更新。
-internal sealed class HomePage : AppPage
+internal sealed partial class HomePage : AppPage
 {
     private readonly LookupInput field;
     private readonly TextBlock reviewCount = Ui.Text("—", 30, FontWeights.SemiBold, Ui.Accent);
@@ -45,9 +45,14 @@ internal sealed class HomePage : AppPage
         Entry("打开 PDF", "pdf");
         Entry("学习浏览器", "browser");
         Entry("取词设置", "screen");
+        var challenge = new SenseChallenge(DateTime.Today.DayOfYear % 10);
+        var showChallenge = new MenuFlyoutItem { Text = "显示猜猜词义" };
+        showChallenge.Click += (_, _) => challenge.Show();
+        tools.Opening += (_, _) => showChallenge.Visibility = challenge.Hidden ? Visibility.Visible : Visibility.Collapsed;
+        tools.Items.Add(showChallenge);
         more.Flyout = tools;
         var actions = Ui.Wrap(8, Ui.Row(6, capture, Ui.HotkeyBadge("capture")), question, clipboard, more);
-        var hero = Ui.FeatureCard(StudyScene.WithArt(Ui.Stack(14, searchHeader, field.Root, actions), 215));
+        var hero = Ui.FeatureCard(StudyScene.WithArt(Ui.Stack(12, searchHeader, field.Root, actions), 157));
 
         startReview = Ui.Button("开始复习", "\uE768", () =>
         {
@@ -73,8 +78,7 @@ internal sealed class HomePage : AppPage
         UpdateRecentHeader();
         var recentHeader = Ui.WithAction(Ui.Subtitle("最近学习"), Ui.Row(8, recentToggle,
             Ui.Link("打开单词本", () => App.Shell?.Open("wordbook"))));
-        var challenge = new SenseChallenge(DateTime.Today.DayOfYear % 10).Element();
-        var root = Ui.Stack(16, top, hero, Ui.Card(reviewRow, 18), challenge, Ui.Stack(8, recentHeader, recent));
+        var root = Ui.Stack(12, top, hero, Paths(), Ui.Card(reviewRow, 16), challenge.Element(), Ui.Stack(6, recentHeader, recent));
         Content = Ui.PageScroll(root, 900);
         Loaded += (_, _) =>
         {
@@ -230,12 +234,21 @@ internal sealed class HomePage : AppPage
     private async Task RefreshStatus(int version)
     {
         var online = App.Settings.Flag("flowword.onlineTranslation.v1");
-        var provider = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_PROVIDER_PUBLIC" });
+        var provider = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_PROVIDER_GET" });
         if (version != refreshVersion) return;
         status.Children.Clear();
-        var mode = provider["mode"]?.ToString() ?? "off";
-        var ready = mode != "off" && provider["configured"]?.GetValue<bool>() == true;
-        var label = !online ? "离线模式" : !ready ? "配置翻译" : mode switch { "cloud" => "云端翻译", "codex-cli" => "本机 Codex", _ => "参考机译" };
+        var config = provider["config"] as JsonObject;
+        var mode = config?["mode"]?.ToString() ?? "off";
+        var local = mode == "cloud" && config?["endpoint"]?.ToString() == "http://127.0.0.1:11434/v1/chat/completions";
+        var ready = mode == "mymemory" || local || mode != "off" && (bool?)provider["hasKey"] == true;
+        if (!ready)
+        {
+            var guide = Ui.Button("选择翻译方式", "\uE774", () => App.Shell?.Open("settings", "guide"));
+            ToolTipService.SetToolTip(guide, "现在可以离线查词。按用途选择翻译服务。");
+            status.Children.Add(guide);
+            return;
+        }
+        var label = !online ? "离线模式" : mode switch { "cloud" => local ? "本机翻译" : "云端翻译", "codex-cli" => "本机 Codex", _ => "参考机译" };
         var settings = Ui.Button(label, !online ? "\uE753" : "\uE774", null);
         settings.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         settings.BorderThickness = new Thickness(0);
@@ -247,17 +260,19 @@ internal sealed class HomePage : AppPage
             {
                 await App.Settings.Set("flowword.onlineTranslation.v1", true);
                 App.Engine.Broadcast(new JsonObject { ["storage"] = new JsonObject { ["flowword.onlineTranslation.v1"] = true } }, App.Settings);
-                if (!ready) App.Shell?.Open("settings", "model");
-                else await Refresh();
+                await Refresh();
             };
             menu.Items.Add(enable);
         }
+        var guideItem = new MenuFlyoutItem { Text = "按用途选择翻译方式" };
+        guideItem.Click += (_, _) => App.Shell?.Open("settings", "guide");
+        menu.Items.Add(guideItem);
         var configure = new MenuFlyoutItem { Text = "翻译设置" };
         configure.Click += (_, _) => App.Shell?.Open("settings", "model");
         menu.Items.Add(configure);
         settings.Flyout = menu;
         ToolTipService.SetToolTip(settings, !online ? "已启用离线词典和本机文字识别。整句翻译需要联网。" :
-            ready ? provider["model"]?.ToString() ?? label : "尚无可用的翻译服务");
+            config?["model"]?.ToString() ?? label);
         status.Children.Add(settings);
     }
 }

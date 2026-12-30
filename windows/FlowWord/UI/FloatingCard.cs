@@ -40,6 +40,18 @@ internal class FloatWindow : Window
         AppWindow.Show(false); IsOpen = true; Win32.SetTopmost(Hwnd);
     }
 
+    // 不激活后台窗口。首次焦点由卡片内容接收，Tab 或主动点击仍可正常到达关闭按钮。
+    internal static void PreferContent(ScrollViewer body, Button close)
+    {
+        body.IsTabStop = true;
+        body.TabIndex = 0;
+        close.GettingFocus += (_, e) =>
+        {
+            if (e.OldFocusedElement is null && e.FocusState != FocusState.Pointer && body.IsLoaded)
+                e.TrySetNewFocusedElement(body);
+        };
+    }
+
     public virtual void Hide() { AppWindow.Hide(); IsOpen = false; }
     protected virtual void RequestClose() => Hide();
 
@@ -109,6 +121,7 @@ internal sealed class FloatingCard : FloatWindow
         pin.Content = Ui.Icon("\uE718", 14); ToolTipService.SetToolTip(pin, "钉住：点击外部不关闭，新的选区会更新到这张卡"); Ui.AutomationName(pin, "钉住卡片");
         pin.Click += (_, _) => SetPinned(pin.IsChecked == true);
         var close = Ui.IconButton("\uE711", "关闭", () => Dismiss(), 14);
+        PreferContent(scroller, close);
         var tools = Ui.Row(2);
         if (view is SentenceView { HasPopupTools: true })
         {

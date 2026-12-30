@@ -63,6 +63,11 @@ internal sealed class MiniLookup : FloatWindow
         var top = Ui.WithAction(Ui.Strong("迷你查词", 16), Ui.IconButton("\uE711", "关闭迷你查词", Hide));
         var panel = Ui.Stack(8, top, direction.Root, Ui.WithAction(input, lookup),
             answer, Ui.Wrap(8, save, more));
+        if (ShortcutHint.Offer("mini-lookup", Hide) is { } hint)
+        {
+            panel.Children.Add(hint);
+            AppWindow.Changed += (_, e) => { if (e.DidVisibilityChange && !AppWindow.IsVisible) hint.Visibility = Visibility.Collapsed; };
+        }
         root.Children.Add(new ScrollViewer { Content = panel, HorizontalScrollMode = ScrollMode.Disabled });
         Content = root;
         Clear();

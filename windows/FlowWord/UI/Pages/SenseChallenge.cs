@@ -41,7 +41,20 @@ internal sealed class SenseChallenge
             "需要支付配送费吗？", "名词。delivery 修饰 charge，指配送这项服务的收费。"),
     ];
 
-    private readonly StackPanel body = Ui.Stack(12);
+    private const string Key = "native.home.challenge";
+    private readonly StackPanel body = Ui.Stack(10);
+    private readonly Border card;
+    private string state = App.Settings.Text(Key) ?? "open";
+    public bool Hidden => state == "hidden";
+    public void Show() => ChangeVisibility("open");
+
+    private async void ChangeVisibility(string value)
+    {
+        state = value;
+        Draw();
+        try { await App.Settings.Set(Key, JsonValue.Create(value)); }
+        catch (Exception) { App.Shell?.Notice("本次显示已更新，偏好保存失败。", true); }
+    }
     private readonly HashSet<int> saved = new();
     private int index, streak;
     private bool answered, saving;
@@ -49,16 +62,37 @@ internal sealed class SenseChallenge
 
     public SenseChallenge(int first = 0)
     {
+        card = Ui.Card(body, 16);
+        card.Loaded += (_, _) =>
+        {
+            var current = App.Settings.Text(Key) ?? "open";
+            if (state != current) { state = current; Draw(); }
+        };
         index = first % Samples.Length;
         Draw();
     }
 
-    public Border Element() => Ui.Card(body, 20);
+    public Border Element() => card;
 
     private void Draw()
     {
         var q = Samples[index];
         body.Children.Clear();
+        card.Visibility = Hidden ? Visibility.Collapsed : Visibility.Visible;
+        if (Hidden) return;
+        var folded = state == "folded";
+        var fold = Ui.IconButton(folded ? "\uE70D" : "\uE70E", folded ? "展开猜猜词义" : "收起猜猜词义",
+            () => ChangeVisibility(folded ? "open" : "folded"), 13);
+        var hide = Ui.IconButton("\uE711", "隐藏猜猜词义，可在首页更多中恢复", () =>
+        {
+            ChangeVisibility("hidden");
+            App.Shell?.Notice("已隐藏猜猜词义，可在首页「更多」中恢复。", false);
+        }, 13);
+        if (folded)
+        {
+            body.Children.Add(Ui.WithAction(Ui.Strong("猜猜词义", 15), Ui.Row(3, fold, hide)));
+            return;
+        }
         var subtitle = Ui.Text(streak > 0 ? $"连对 {streak} 题" : "一词两用", 13, FontWeights.SemiBold, Ui.Accent);
         var next = Ui.Link(answered ? "下一句 →" : "换一句", () =>
         {
@@ -69,7 +103,7 @@ internal sealed class SenseChallenge
             if (Motion.Enabled) Motion.Enter(body.Children.Cast<UIElement>(), 5, 16, 140);
         });
         Ui.AutomationName(next, "挑战换一句");
-        body.Children.Add(Ui.WithAction(Ui.Row(8, Ui.Icon("\uE7C1", 16, Ui.Accent), Ui.Strong("猜猜词义", 16), subtitle), next));
+        body.Children.Add(Ui.WithAction(Ui.Row(8, Ui.Icon("\uE7C1", 16, Ui.Accent), Ui.Strong("猜猜词义", 16), subtitle), Ui.Row(4, next, fold, hide)));
 
         var sentence = Ui.Text("", 19);
         sentence.LineHeight = 30;
@@ -89,7 +123,11 @@ internal sealed class SenseChallenge
             foreach (var label in alternatives)
             {
                 var button = Ui.Button(label, null, () => Check(label));
-                button.MinHeight = 40;
+                button.MinHeight = 46;
+                button.BorderBrush = Ui.CardStroke;
+                button.BorderThickness = new Thickness(1);
+                button.Background = Ui.CardFill;
+                button.FontWeight = FontWeights.SemiBold;
                 button.CornerRadius = new CornerRadius(10);
                 button.HorizontalAlignment = HorizontalAlignment.Stretch;
                 Ui.AutomationName(button, "挑战选项 " + label);

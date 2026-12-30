@@ -85,6 +85,8 @@ internal sealed class ResultCard
             card.layout = layout; card.scale = scale;
             card.view.Source = origin;
             card.view.QuestionFirst = ask;
+            if (ask && ShortcutHint.Offer("capture-ask") is { } hint)
+                card.view.Extra = () => hint;
             card.cardTitle.Text = ask ? "框选提问" : "框选翻译";
             card.host.Title = "FloWord " + card.cardTitle.Text;
             card.view.SavePicture = () => AnkiExport.EncodePicture(pixels, width, height);
@@ -173,6 +175,7 @@ internal sealed class ResultCard
         pin.Content = Ui.Icon("\uE718", 14); ToolTipService.SetToolTip(pin, "钉住：点击外部不关闭，可同时钉住多张"); Ui.AutomationName(pin, "钉住结果卡");
         pin.Click += (_, _) => SetPinned(pin.IsChecked == true);
         var close = Ui.IconButton("\uE711", "关闭结果卡", () => Close(), 14);
+        FloatWindow.PreferContent(scroller, close);
         tools.Child = Ui.Row(2, snapshot, pin, close);
         figure.Children.Add(tools);
         var top = Ui.Stack(2, figure, view.Toolbar, imagePanel);
