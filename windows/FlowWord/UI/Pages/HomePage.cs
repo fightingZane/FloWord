@@ -14,6 +14,7 @@ internal sealed class HomePage : AppPage
     private readonly TextBlock reviewCount = Ui.Text("—", 30, FontWeights.SemiBold, Ui.Accent);
     private readonly TextBlock reviewHint = Ui.Body2("正在读取复习计划…");
     private readonly Button startReview;
+    private readonly DailyGoal daily = new();
     private readonly TextBlock reviewTitle = Ui.Strong("今日复习", 16);
     private readonly ProgressBar reviewProgress = new() { Maximum = 1, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
     private readonly Border count;
@@ -55,7 +56,7 @@ internal sealed class HomePage : AppPage
         }, accent: true);
         continuePractice = Ui.Link("继续练习", () => App.Shell?.Open("review"));
         continuePractice.Visibility = Visibility.Collapsed;
-        var review = Ui.WithAction(Ui.Stack(2, reviewTitle, reviewHint, reviewProgress, continuePractice), startReview);
+        var review = Ui.WithAction(Ui.Stack(2, reviewTitle, reviewHint, reviewProgress, daily.View, continuePractice), startReview);
         count = new Border { MinWidth = 54, VerticalAlignment = VerticalAlignment.Center, Child = reviewCount };
         var reviewRow = new Grid { ColumnSpacing = 10 };
         reviewRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -110,6 +111,7 @@ internal sealed class HomePage : AppPage
     {
         var version = ++refreshVersion;
         var statusTask = RefreshStatus(version);
+        _ = daily.Refresh();
         var summary = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REVIEW_SUMMARY" });
         if (version != refreshVersion) return;
         var count = summary["count"]?.GetValue<int>() ?? 0;

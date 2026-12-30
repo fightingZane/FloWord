@@ -47,11 +47,12 @@ internal sealed partial class ReviewPage
         }
         var normal = Ui.Button("听原句", "\uE768", () => Play(false), accent: true);
         var slower = Ui.Button("慢速重听", "\uE72C", () => Play(true));
+        var key = ReplayKey();
         void BindReplay(Button button, bool slow)
         {
-            var shortcut = slow ? "Ctrl + Shift + R" : "Ctrl + R";
+            var shortcut = slow ? $"Ctrl + Shift + {key}" : $"Ctrl + {key}";
             var modifiers = slow ? VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift : VirtualKeyModifiers.Control;
-            button.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.R, Modifiers = modifiers });
+            button.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = key, Modifiers = modifiers });
             AutomationProperties.SetAcceleratorKey(button, shortcut);
             ToolTipService.SetToolTip(button, (slow ? "慢速重听" : "听原句") + "　" + shortcut);
         }
@@ -72,7 +73,7 @@ internal sealed partial class ReviewPage
             controls.Children.Add(Ui.Link("打开语音设置", () => _ = Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:speech"))));
             prompt.Text = $"没有可用的{LearningLanguages.Find(language).Name}语音，可切回原句回想";
         }
-        var panel = Ui.Stack(12, prompt, controls, hint, Ui.Caption(voice.HasVoice ? "Ctrl + R 重听，Ctrl + Shift + R 慢速。核对时忽略大小写、标点和多余空格。" : "安装对应的 Windows 语音后可听写。"));
+        var panel = Ui.Stack(12, prompt, controls, hint, Ui.Caption(voice.HasVoice ?  $"Ctrl + {key} 重听，Ctrl + Shift + {key} 慢速。核对时忽略大小写、标点和多余空格。" : "安装对应的 Windows 语音后可听写。"));
         if (Examples.Count > 1) panel.Children.Add(Ui.Link($"换一句  {exampleIndex + 1} / {Examples.Count}", NextExample));
         stage.Children.Add(Ui.FeatureCard(panel));
         stage.Children.Add(input);
