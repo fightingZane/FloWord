@@ -1,12 +1,12 @@
 import { DEFAULT_PROVIDER, readProvider, saveProvider, validateProvider, type ProviderConfig } from '../../src/storage/provider';
 
 const bridge = (window as any).flowwordDesktop;
-const NATIVE_TYPES = new Set(['DESKTOP_TRANSLATE_TEXT', 'DESKTOP_TRANSLATE_CANCEL', 'DESKTOP_REVIEW_CARDS', 'DESKTOP_EXAMPLE_CHECK', 'DESKTOP_BOOK_ENTRY', 'DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
+const NATIVE_TYPES = new Set(['DESKTOP_USAGE','DESKTOP_REVIEW_CHANGE', 'DESKTOP_REVIEW_UNDO', 'DESKTOP_TRANSLATE_TEXT', 'DESKTOP_TRANSLATE_CANCEL', 'DESKTOP_REVIEW_CARDS', 'DESKTOP_EXAMPLE_CHECK', 'DESKTOP_BOOK_ENTRY', 'DESKTOP_PROVIDER_GET', 'DESKTOP_PROVIDER_PRESET', 'DESKTOP_PROVIDER_SAVE', 'DESKTOP_PROVIDER_TEST', 'DESKTOP_PROVIDER_CLEAR', 'DESKTOP_OCR', 'DESKTOP_IDB_DUMP', 'DESKTOP_IDB_RESTORE', 'DESKTOP_ANKI_EXPORT', 'DESKTOP_ANKI_CSV', 'FLOWWORD_ASSEMBLE', 'FLOWWORD_OCR_LAYOUT']);
 
 // providerPublic 读取模型配置并去掉密钥，只告诉界面是否已保存过密钥
 async function providerPublic() {
   const config = { ...DEFAULT_PROVIDER, ...(await readProvider()) };
-  return { ok: true, config: { ...config, apiKey: '' }, hasKey: Boolean(config.apiKey) };
+  return { ok: true, config: { ...config, apiKey: '' }, hasKey: Boolean(config.apiKey) && config.endpoint !== "http://127.0.0.1:11434/v1/chat/completions" };
 }
 
 // resolveConfig 合并界面提交的配置与已保存密钥，input 为界面表单，cliConnection 为导入的 CLI 连接文件内容
@@ -18,6 +18,11 @@ async function resolveConfig(input: ProviderConfig, cliConnection?: string): Pro
   let secret = String(config.apiKey ?? '').trim();
   if (config.mode === 'codex-cli' && cliConnection) { const parsed = parseCliConnection(cliConnection); config = { ...config, endpoint: parsed.endpoint }; secret = parsed.token; }
   const sameEndpoint = matchingEndpoint(config.endpoint, saved.endpoint);
+  const local = 'http://127.0.0.1:11434/v1/chat/completions';
+  if (config.mode === 'cloud' && config.endpoint === local)
+    return validateProvider({ ...config, apiKey:'ollama', protocol:'chat-completions' },true);
+  if (config.mode !== 'cloud' && config.mode !== 'codex-cli' && (config.endpoint === local || saved.endpoint === local))
+    return validateProvider({ ...config, endpoint: DEFAULT_PROVIDER.endpoint, apiKey:'' });
   if (config.mode === 'cloud' && !secret && saved.apiKey && !sameEndpoint) throw new Error('修改接口地址后请重新输入 API Key，避免把旧密钥发送给其他服务');
   if (!secret && sameEndpoint) secret = saved.apiKey;
   return validateProvider({ ...config, apiKey: secret, ...(config.mode === 'codex-cli' ? { prefetch: false, prefetchExpressions: false } : {}) });
@@ -91,7 +96,23 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
         const { handleTextTranslation } = await import('./native-translation');
         return await handleTextTranslation(message);
       }
+      case 'DESKTOP_USAGE': {
+        const { translationHits } = await import('./native-translation');
+        const { readRequestMetrics, clearRequestMetrics } = await import('../../src/services/request-metrics');
+        if (message.clear === true) await clearRequestMetrics();
+        return {ok:true, rows:await readRequestMetrics(), hits:translationHits(message.clear === true)};
+      }
+      case 'DESKTOP_REVIEW_CHANGE':
+      case 'DESKTOP_REVIEW_UNDO': {
+        const { changeDesktopReview, undoDesktopReview } = await import('../../src/storage/archive');
+        const result = message.type === 'DESKTOP_REVIEW_UNDO'
+          ? { version: await undoDesktopReview(message.id, message.version) }
+          : await changeDesktopReview(message.id, message.action, message.version);
+        await bridge.invoke('publish', { type: 'FLOWWORD_BOOK_CHANGED' }).catch(() => {});
+        return { ok: true, ...result };
+      }
       case 'DESKTOP_REVIEW_CARDS': {
+        const { scheduleReview } = await import('../../src/core/review-schedule');
         const { reviewWithExamples } = await import('../../src/storage/archive');
         const { studyExamples, sentenceQuiz, starterCards } = await import('./native-sentences');
         const practiceId = typeof message.practiceId === 'string' ? message.practiceId : undefined;
@@ -103,7 +124,10 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
         const cards = selected.map(card => {
           const contexts = card.contexts.length ? card.contexts : card.entry.contexts.map(capture => ({ capture }));
           const examples = studyExamples(card.entry, contexts, card.quiz?.contextId, sentences.get(card.entry.language || 'en'));
-          return { ...card, examples };
+          const now = Date.now();
+          const intervals = (['again','hard','good','easy'] as const).map(grade =>
+            scheduleReview(card.entry.review, grade, now).dueAt - now);
+          return { ...card, examples, intervals };
         });
         return { ok: true, cards: cards.map(card => ({ ...card, quiz: sentenceQuiz(card.quiz, card.examples[0]) })) };
       }
@@ -129,8 +153,8 @@ export async function handleNativeMessage(message: any, notifyChanged: () => Pro
       }
       case 'DESKTOP_PROVIDER_GET': return providerPublic();
       case 'DESKTOP_PROVIDER_PRESET': { const { cloudPreset } = await import('../../entrypoints/settings/connection-config'); return { ok: true, preset: cloudPreset(message.name === 'openai' ? 'openai' : 'deepseek', message.protocol) }; }
-      case 'DESKTOP_PROVIDER_SAVE': { const value = await resolveConfig(message.config, message.cliConnection); await authorize(value); await saveProvider(value); await notifyChanged(); return providerPublic(); }
-      case 'DESKTOP_PROVIDER_CLEAR': { const current = { ...DEFAULT_PROVIDER, ...(await readProvider()) }; await saveProvider(validateProvider({ ...current, mode: 'off', apiKey: '' })); await bridge.invoke('storage:set', { 'flowword.onlineTranslation.v1': false }); await notifyChanged(); return providerPublic(); }
+      case 'DESKTOP_PROVIDER_SAVE': { const value = await resolveConfig(message.config, message.cliConnection); await authorize(value); await saveProvider(value, true); await notifyChanged(); return providerPublic(); }
+      case 'DESKTOP_PROVIDER_CLEAR': { const current = { ...DEFAULT_PROVIDER, ...(await readProvider()) }; await saveProvider(validateProvider({ ...current, mode: 'off', endpoint:DEFAULT_PROVIDER.endpoint, apiKey: '' })); await bridge.invoke('storage:set', { 'flowword.onlineTranslation.v1': false }); await notifyChanged(); return providerPublic(); }
       case 'DESKTOP_PROVIDER_TEST': {
         const value = await resolveConfig(message.config, message.cliConnection);
         if (value.mode !== 'cloud' && value.mode !== 'codex-cli') throw new Error('连接测试用于云端模型或本机 Codex CLI');

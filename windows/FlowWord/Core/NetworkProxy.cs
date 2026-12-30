@@ -13,6 +13,8 @@ internal sealed class NetworkProxy
     private readonly HttpClient client = new(CreateHandler()) { Timeout = TimeSpan.FromSeconds(100) };
     private readonly ConcurrentDictionary<string, CancellationTokenSource> flights = new();
     private const int MaxResponseBytes = 2_000_000;
+    private const string LocalModel = "http://127.0.0.1:11434";
+    private readonly HttpClient local = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
     public const string BridgeOrigin = "http://127.0.0.1:17863";
 
     // CreateHandler 只有隔离测试显式指定证书时，才接受回环夹具的固定测试证书
@@ -44,7 +46,7 @@ internal sealed class NetworkProxy
             var text = item?.GetValue<string>() ?? "";
             var uri = new Uri(System.Text.RegularExpressions.Regex.Replace(text, "/\\*$", ""));
             var origin = Origin(uri);
-            if (uri.Scheme != "https" && origin != BridgeOrigin) throw new InvalidOperationException("仅支持 HTTPS 或本机 CLI 桥接");
+            if (uri.Scheme != "https" && origin != BridgeOrigin && origin != LocalModel) throw new InvalidOperationException("仅支持 HTTPS 或指定的本地服务");
             origins.Add(origin);
         }
         var current = settings.Get("authorizedOrigins") as JsonArray ?? new JsonArray();
@@ -62,6 +64,8 @@ internal sealed class NetworkProxy
         var authorized = (settings.Get("authorizedOrigins") as JsonArray)?.Any(node => node?.GetValue<string>() == origin) == true;
         var method = value["method"]?.GetValue<string>() ?? "GET";
         var body = value["body"]?.GetValue<string>();
+        if (origin == LocalModel && (method != "POST" || uri.AbsoluteUri != LocalModel + "/v1/chat/completions"))
+            throw new InvalidOperationException("本机模型仅允许聊天接口。");
         if (!authorized || !string.IsNullOrEmpty(uri.UserInfo) || (method != "GET" && method != "POST") || (body?.Length ?? 0) > 100000) throw new InvalidOperationException("此接口尚未授权");
         var id = value["id"]?.ToString() ?? "";
         var key = owner + ":" + id;
@@ -78,10 +82,11 @@ internal sealed class NetworkProxy
                 {
                     var text = header?.ToString() ?? "";
                     if (name.Equals("content-type", StringComparison.OrdinalIgnoreCase)) { if (request.Content is not null) request.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(text); }
+                    else if (origin == LocalModel) continue;
                     else if (!request.Headers.TryAddWithoutValidation(name, text)) request.Content?.Headers.TryAddWithoutValidation(name, text);
                 }
             if (origin == BridgeOrigin) { request.Headers.Remove("Origin"); request.Headers.TryAddWithoutValidation("Origin", "flowword://desktop"); }
-            response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
+            response = await (origin == LocalModel ? local : client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
             var responseHeaders = new JsonObject();
             foreach (var header in response.Headers.Concat(response.Content.Headers)) responseHeaders[header.Key.ToLowerInvariant()] = string.Join(", ", header.Value);
             var result = new JsonObject { ["status"] = (int)response.StatusCode, ["headers"] = responseHeaders };

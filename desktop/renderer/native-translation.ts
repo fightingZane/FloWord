@@ -9,6 +9,8 @@ import type { ProviderConfig } from '../../src/storage/provider';
 
 // 桌面上的临时互译共用原有服务和授权。只在内存复用近期译文，不把字幕或 PDF 正文写进查询历史。
 const recent = new Map<string, string>();
+let cacheHits = 0;
+export function translationHits(clear = false) { if(clear) cacheHits=0; return cacheHits; }
 const requests = new Map<string, AbortController>();
 // 当前句与两条预译需要三个槽位，另外保留两个前台位置，避免第二条预译被调度器跳过。
 const scheduler = new RequestScheduler(5, 16);
@@ -60,7 +62,7 @@ export async function handleTextTranslation(message: Record<string, unknown>) {
     control.signal.throwIfAborted();
     const key = JSON.stringify([config.mode,config.endpoint,config.model,config.protocol,source,target,text]);
     const cached = recent.get(key);
-    if (cached) return { ok: true, translation: cached, cached: true };
+    if (cached) { cacheHits++; return { ok: true, translation: cached, cached: true }; }
     const result = await scheduler.run(async () => {
       const latest = await effectiveProvider();
       if (latest.mode !== config.mode || latest.endpoint !== config.endpoint || latest.apiKey !== config.apiKey ||

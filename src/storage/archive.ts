@@ -25,11 +25,11 @@ function localDayStamp(date: Date): string {
 }
 
 // recordStudyActivity 与收藏或评分一起提交，只存日期和数量
-async function recordStudyActivity(tx: IDBTransaction, type: 'save' | 'review', word = false) {
+async function recordStudyActivity(tx: IDBTransaction, type: 'save' | 'review', word = false, time = Date.now()) {
   const meta = tx.objectStore('meta');
   const stored = await requestValue(meta.get(ACTIVITY_KEY)) as { id: string; rows?: Record<string, StudyActivity> } | undefined;
   const rows: Record<string, StudyActivity> = { ...(stored?.rows ?? {}) };
-  const key = localDayStamp(new Date());
+  const key = localDayStamp(new Date(time));
   const entry = { ...(rows[key] ?? emptyActivity()) };
   if (type === 'review') entry.reviews++;
   else { entry.saves++; if (word) entry.newWords++; }
@@ -802,14 +802,71 @@ async function loadReviewCards(query: ReviewQuery, study?: StudySelection) {
   return { cards: quizzes, sentences };
 }
 
-// gradeReview 在同一事务读取旧计划并保存新评分，掌握状态仍由用户手动设置
-export async function gradeReview(entryId: string, grade: ReviewGrade): Promise<ReviewState> {
-  if (typeof entryId !== 'string' || !isReviewGrade(grade)) throw new Error('复习评分无效'); const db = await canonicalDatabase();
-  return transact(db, ['entries', 'meta'], 'readwrite', async (tx) => {
-    const entry = await requestValue(tx.objectStore('entries').get(entryId)) as WordbookEntry | undefined; if (!entry) throw new Error('词条已删除'); const previous = entry.review;
-    const now = Date.now(); const review = scheduleReview(previous, grade, now);
-    tx.objectStore('entries').put({ ...entry, status: entry.status === 'mastered' ? 'mastered' : 'learning', review, updatedAt: Math.max(now, entry.updatedAt + 1) });
-    await recordStudyActivity(tx, 'review');
-    return review;
+// 最近一次桌面评分的撤销凭据只保留在学习引擎内，不接受 UI 提交的旧卡或旧统计。
+interface ReviewChange {
+  id: string; version: number; review: ReviewState | undefined; status: WordbookEntry['status']; day?: string;
+}
+let lastChange: ReviewChange | undefined;
+
+async function applyReview(entryId: string, grade: ReviewGrade | 'mastered', version?: number) {
+  if (typeof entryId !== 'string' || (grade !== 'mastered' && !isReviewGrade(grade))) throw new Error('复习评分无效');
+  const db = await canonicalDatabase();
+  return transact(db, ['entries', 'meta'], 'readwrite', async tx => {
+    const entries = tx.objectStore('entries');
+    const entry = await requestValue(entries.get(entryId)) as WordbookEntry | undefined;
+    if (!entry) throw new Error('词条已删除');
+    if (version !== undefined && entry.updatedAt !== version) throw new Error('词条已在其他页面变化，请刷新再评分。');
+    const now = Date.now(), updatedAt = Math.max(now, entry.updatedAt + 1);
+    const before: ReviewChange = { id: entryId, version: updatedAt, status: entry.status, review: entry.review };
+    if (grade === 'mastered') {
+      entries.put({ ...entry, status: 'mastered', updatedAt });
+      return { before, review: entry.review };
+    }
+    const review = scheduleReview(entry.review, grade, now);
+    entries.put({ ...entry, status: entry.status === 'mastered' ? 'mastered' : 'learning', review, updatedAt });
+    before.day = localDayStamp(new Date(now));
+    await recordStudyActivity(tx, 'review', false, now);
+    return { before, review };
   });
+}
+
+export async function gradeReview(entryId: string, grade: ReviewGrade): Promise<ReviewState> {
+  if (!isReviewGrade(grade)) throw new Error('复习评分无效');
+  const { review } = await applyReview(entryId, grade);
+  return review!;
+}
+
+export async function changeDesktopReview(id: string, action: ReviewGrade | 'mastered', version: number) {
+  if (!Number.isSafeInteger(version)) throw new Error('词条版本无效');
+  const { before, review } = await applyReview(id, action, version);
+  lastChange = before;
+  return { review, version: before.version };
+}
+
+export async function undoDesktopReview(id: string, version: number) {
+  const change = lastChange;
+  if (!change || change.id !== id || change.version !== version) throw new Error('没有可以撤销的上一次操作');
+  const db = await canonicalDatabase();
+  const updatedAt = await transact(db, ['entries', 'meta'], 'readwrite', async tx => {
+    const entries = tx.objectStore('entries');
+    const entry = await requestValue(entries.get(id)) as WordbookEntry | undefined;
+    if (!entry || entry.updatedAt !== change.version) throw new Error('词条已被修改或删除，未覆盖后来的操作。');
+    const next = { ...entry, updatedAt: Math.max(Date.now(), entry.updatedAt + 1) };
+    if (change.status === undefined) delete next.status; else next.status = change.status;
+    if (change.review === undefined) delete next.review; else next.review = change.review;
+    entries.put(next);
+    if (change.day) {
+      const meta = tx.objectStore('meta');
+      const data = await requestValue(meta.get(ACTIVITY_KEY)) as {id:string;rows:Record<string,StudyActivity>} | undefined;
+      const row = data?.rows[change.day];
+      if (data && row && row.reviews > 0) {
+        row.reviews--;
+        if (!row.reviews && !row.saves && !row.newWords) delete data.rows[change.day];
+        meta.put(data);
+      }
+    }
+    return next.updatedAt;
+  });
+  if (lastChange === change) lastChange = undefined;
+  return updatedAt;
 }

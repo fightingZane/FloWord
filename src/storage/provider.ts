@@ -27,10 +27,13 @@ async function operation<T>(store: string, mode: IDBTransactionMode, run: (store
 }
 // validateProvider 校验value服务配置并规范化，保存前调用
 // 只允许HTTPS完整接口，不允许URL携带密钥参数，云模式要求模型与密钥齐全
-export function validateProvider(value: ProviderConfig): ProviderConfig {
+export function validateProvider(value: ProviderConfig, desktop = false): ProviderConfig {
   if (!['off', 'cloud', 'mymemory', 'codex-cli'].includes(value.mode)) throw new Error('服务类型无效');
   const endpoint = new URL(value.endpoint);
-  if (value.mode === 'codex-cli' ? endpoint.href !== CODEX_BRIDGE_ENDPOINT + '/' : endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error(value.mode === 'codex-cli' ? 'CLI 桥接仅允许本机固定地址' : '接口必须是无账号、参数的 HTTPS 地址');
+  // 只有桌面设置允许固定的 Ollama 回环接口，禁止携带真实密钥。
+  const ollama = desktop && value.mode === 'cloud' && value.endpoint === 'http://127.0.0.1:11434/v1/chat/completions' &&
+    value.apiKey === 'ollama' && value.protocol === 'chat-completions';
+  if (value.mode === 'codex-cli' ? endpoint.href !== CODEX_BRIDGE_ENDPOINT + '/' : (!ollama && endpoint.protocol !== 'https:') || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error(value.mode === 'codex-cli' ? 'CLI 桥接仅允许本机固定地址' : '接口必须是无账号、参数的 HTTPS 地址');
   if (value.model.length > 150 || value.apiKey.length > 4096 || /[\r\n]/.test(value.apiKey)) throw new Error('模型或密钥格式无效');
   if (value.mode === 'cloud' && (!value.model.trim() || !value.apiKey.trim())) throw new Error('请填写模型和 API Key');
   if (value.mode === 'codex-cli' && !/^[a-f0-9]{64}$/.test(value.apiKey)) throw new Error('请导入本机桥接连接文件');
@@ -40,7 +43,7 @@ export function validateProvider(value: ProviderConfig): ProviderConfig {
 // readProvider 读取完整本地配置，无参数，仅扩展可信页面或后台可调用，不能经公开RPC返回
 export async function readProvider(): Promise<ProviderConfig | undefined> { return operation('config', 'readonly', (store) => store.get('provider')); }
 // saveProvider 保存config服务配置，先校验格式，网络域名授权由可信设置按钮单独完成
-export async function saveProvider(config: ProviderConfig) { await operation('config', 'readwrite', (store) => store.put(validateProvider(config), 'provider')); }
+export async function saveProvider(config: ProviderConfig, desktop = false) { await operation('config', 'readwrite', (store) => store.put(validateProvider(config, desktop), 'provider')); }
 // cachedTranslation 读取key对应的未过期译文，key包含任务和语境，不可跨语境套用
 export async function cachedTranslation(key: string): Promise<string | undefined> {
   const record = await operation<{ text: string; expires: number } | undefined>('cache', 'readonly', (store) => store.get(key));
