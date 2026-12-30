@@ -6,6 +6,8 @@
 
 将 ZIP 完整解压到可写目录，运行 `FlowWord.exe`。需要 Windows 10 19041 或更新的 x64 系统。启动失败时，检查 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)、[Windows App Runtime 1.8](https://learn.microsoft.com/zh-cn/windows/apps/windows-app-sdk/downloads-archive#windows-app-sdk-18) 和 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
+- **首页**　最近学习默认显示三条摘要，点「隐藏」可收起并记住选择。
+- **单词本**　切换词条保留未保存的修改。退出前请保存。删除后可从顶部逐次撤销。
 - **查词**　按 `Ctrl + K` 输入原文，或在首页框选屏幕。全局按键可在「设置 → 快捷键」修改。
 - **互译**　简繁中文与英、法、德、西、俄、日、韩互译。点箭头交换方向。离线可用中文查英文。历史可搜原文、译文或语言，默认退出即清空。
 - **实时字幕**　进入「视频字幕」，选择「电脑声音转文字」。左边选说话语言，右边选译文，点「开始实时翻译」。按住字幕拖动，移入可切换语言和不透明度。也可选「字幕文件」。用箭头回看最近 32 句。点星收藏屏幕上的那句，再点亮星练习。
@@ -37,6 +39,7 @@ npm run native:publish
 ## 验证与源码
 
 ```powershell
+npm run native:test:interactions  # 仅后台逻辑，不启动窗口
 npm run verify:quick
 $exe = (Resolve-Path '.\windows\publish\FlowWord.exe').Path
 npm run native:test:word-context -- -Exe $exe

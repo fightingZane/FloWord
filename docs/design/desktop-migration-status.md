@@ -2,11 +2,13 @@
 
 Windows 查词页支持本机中文反查英文。历史保留实际译向，回看时跳过自动翻译和 AI 例句请求。
 
-更新于 2026-12-29
+更新于 2026-12-30
 
 ## 原生 Windows 版
 
-查词、字幕与 PDF 的翻译方向由 `TextDirection` 解析，不改动全局学习偏好。查词记录默认留在会话中。电脑声音经 `PlaybackAudio` 读取默认播放设备，`SpeechAudio` 转成 16 kHz 单声道，`LocalSpeech` 在后台使用多语言 Whisper Base 推理。界面用同一套控件选择识别与翻译语言。本地字幕文件继续独立运行，`CaptionTranslator` 只保留当前句和两条预译。原生 PDF 阅读器使用 PDF.js 绘制原页，WebView2 单独输出译文文件。
+首页最近学习使用单行摘要，默认三条，可记住隐藏状态。词本草稿和删除撤销独立于详情页，保留在主窗口内。查词页只对已提交的输入响应模式变化。后台检查用 `npm run native:test:interactions`，不启动 WinUI。
+
+查词、字幕与 PDF 的翻译方向由 `TextDirection` 解析，不改动全局学习偏好。查词记录默认留在会话中。电脑声音经 `PlaybackAudio` 读取默认播放设备，`SpeechAudio` 转成 16 kHz 单声道，`LocalSpeech` 在后台使用多语言 Whisper Base 推理。界面用同一套控件选择识别与翻译语言。本地字幕文件继续独立运行，`CaptionTranslator` 最多预译后两条，复用本轮最近 32 条成功译文。原生 PDF 阅读器使用 PDF.js 绘制原页，WebView2 单独输出译文文件。
 
 本地构建 `410544af` 增加下列交互，后续 `f3a978c1` 增至 20 套渐变配色并提供深浅筛选。构建 `72976dc9` 用 `WordTip` 在正文上层展示[单词释义](../../website/assets/words.png)，移开后自动收起。
 
