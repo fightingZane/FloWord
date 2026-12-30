@@ -221,8 +221,9 @@ internal sealed class VideoPage : AppPage
                 .Where(item =>
                 {
                     var kind = item["context"]?["source"]?["kind"]?.ToString();
-                    var entry = item["context"]?["source"]?["desktop"]?["entry"]?.ToString();
-                    return kind == "video" || entry == "subtitle";
+                    var desktop = item["context"]?["source"]?["desktop"];
+                    var method = desktop?["method"]?.ToString() ?? desktop?["entry"]?.ToString();
+                    return kind == "video" || method is "subtitle" or "live-captions";
                 })
                 .Take(6).ToArray() ?? [];
             if (items.Length == 0)
@@ -241,7 +242,8 @@ internal sealed class VideoPage : AppPage
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
                     Padding = new Thickness(14, 10, 14, 10),
-                    Content = Ui.Stack(2, Ui.Text(sentence, 14, null, null, false), Ui.Caption(title)),
+                    Content = Ui.Stack(2, Ui.Text(RecentLearning.Preview(sentence), 14, wrap: false),
+                        Ui.Text(RecentLearning.Preview(title, 42), 12, null, Ui.Secondary, false)),
                 };
                 button.Click += async (_, _) => await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_CONTINUE_SOURCE", ["source"] = context.DeepClone() });
                 recent.Children.Add(button);

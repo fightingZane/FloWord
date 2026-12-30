@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using FlowWord.Core;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -20,7 +21,9 @@ internal sealed class HomePage : AppPage
     private readonly HyperlinkButton continuePractice;
     private readonly StackPanel status = Ui.Stack(4);
     private readonly StackPanel recent = Ui.Stack(6);
-    private int recentVersion, refreshVersion;
+    private int refreshVersion;
+    private readonly HyperlinkButton recentToggle;
+    private readonly RecentLearning recentView = new(App.Settings.Flag(RecentLearning.HiddenKey));
 
     public HomePage()
     {
@@ -64,7 +67,10 @@ internal sealed class HomePage : AppPage
         var hour = DateTime.Now.Hour;
         var heading = Ui.Title(hour < 6 ? "夜深了" : hour < 12 ? "早上好" : hour < 18 ? "下午好" : "晚上好");
         var top = Ui.WithAction(heading, Ui.Row(6, status, Theme.Picker()));
-        var recentHeader = Ui.WithAction(Ui.Subtitle("最近学习"), Ui.Link("打开单词本", () => App.Shell?.Open("wordbook")));
+        recentToggle = Ui.Link("", ToggleRecent);
+        UpdateRecentHeader();
+        var recentHeader = Ui.WithAction(Ui.Subtitle("最近学习"), Ui.Row(8, recentToggle,
+            Ui.Link("打开单词本", () => App.Shell?.Open("wordbook"))));
         var challenge = new SenseChallenge(DateTime.Today.DayOfYear % 10).Element();
         var root = Ui.Stack(16, top, hero, Ui.Card(reviewRow, 18), challenge, Ui.Stack(8, recentHeader, recent));
         Content = Ui.PageScroll(root, 900);
@@ -73,7 +79,7 @@ internal sealed class HomePage : AppPage
             App.Engine.Event += OnChanged;
             _ = RefreshRecent();
         };
-        Unloaded += (_, _) => App.Engine.Event -= OnChanged;
+        Unloaded += (_, _) => { App.Engine.Event -= OnChanged; recentView.Collapse(); recent.Children.Clear(); };
     }
 
     private void Submit(string text)
@@ -141,34 +147,57 @@ internal sealed class HomePage : AppPage
         await statusTask;
     }
 
+    private void UpdateRecentHeader()
+    {
+        recent.Visibility = recentView.Hidden ? Visibility.Collapsed : Visibility.Visible;
+        recentToggle.Content = recentView.Hidden ? "显示" : "隐藏";
+        Ui.AutomationName(recentToggle, recentView.Hidden ? "显示最近学习" : "隐藏最近学习");
+        ToolTipService.SetToolTip(recentToggle, recentView.Hidden ? "显示首页学习记录" : "只隐藏首页列表，保留学习记录");
+    }
+
+    private async void ToggleRecent()
+    {
+        recentView.ToggleVisibility();
+        recent.Children.Clear();
+        UpdateRecentHeader();
+        if (!recentView.Hidden) _ = RefreshRecent();
+        recentToggle.IsEnabled = false;
+        try { await App.Settings.Set(RecentLearning.HiddenKey, JsonValue.Create(recentView.Hidden)); }
+        catch (Exception) { App.Shell?.Notice("显示偏好未能保存，本次切换仍有效。", true); }
+        finally { recentToggle.IsEnabled = true; }
+    }
+
     // 刷新历史时只更新列表，不重绘输入框或抢走焦点
     private async Task RefreshRecent()
     {
-        if (!IsLoaded) return;
-        var version = ++recentVersion;
+        if (!IsLoaded || recentView.Hidden) return;
+        var version = recentView.BeginRead();
         var history = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_HISTORY_LIST" });
-        if (version != recentVersion) return;
+        if (!recentView.CanDisplay(version) || !IsLoaded) return;
         recent.Children.Clear();
         if (history["ok"]?.GetValue<bool>() != true)
         {
             recent.Children.Add(Ui.WithAction(Ui.Body2("暂时无法读取最近学习"), Ui.Link("重试", () => _ = RefreshRecent())));
             return;
         }
-        foreach (var item in (history["items"] as JsonArray)?.OfType<JsonObject>().Take(5) ?? Enumerable.Empty<JsonObject>())
+        var contexts = (history["items"] as JsonArray)?.OfType<JsonObject>()
+            .Select(item => item["context"]).OfType<JsonObject>()
+            .Where(row => !string.IsNullOrWhiteSpace(row["sentence"]?.ToString())).ToArray() ?? [];
+        foreach (var context in contexts.Take(recentView.DisplayCount(contexts.Length)))
         {
-            if (item["context"] is not JsonObject context) continue;
-            var sentence = context["sentence"]?.ToString() ?? "";
-            var title = context["title"]?.ToString() ?? context["url"]?.ToString() ?? "";
-            if (context["source"]?["kind"]?.ToString() == "desktop")
-                title = $"{context["source"]?["desktop"]?["process"]}" + (title.Length > 0 ? " · " + title : "");
-            var line = Ui.Text(sentence, 15, FontWeights.SemiBold, wrap: false);
-            var where = Ui.Text(title, 12, null, Ui.Secondary, wrap: false);
-            var back = Ui.Icon("\uE76C", 13, Ui.Secondary);
+            var sentence = context["sentence"]!.ToString();
+            var preview = RecentLearning.Preview(sentence);
+            var title = RecentLearning.Preview(context["title"]?.ToString() ?? context["url"]?.ToString() ?? "", 42);
+            var origin = context["source"];
+            var kind = RecentLearning.Source(origin?["kind"]?.ToString(), origin?["desktop"]?["method"]?.ToString());
+            var line = Ui.Text(preview, 14, wrap: false);
+            line.MaxLines = 1;
+            var back = Ui.Row(9, Ui.Caption(kind), Ui.Icon("\uE76C", 12, Ui.Secondary));
             var button = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(16, 10, 16, 10), CornerRadius = new CornerRadius(8),
-                Content = Ui.WithAction(Ui.Stack(2, line, where), back),
+                Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(8),
+                Content = Ui.WithAction(line, back, 14),
             };
             button.Click += async (_, _) =>
             {
@@ -176,9 +205,17 @@ internal sealed class HomePage : AppPage
                 if (result["ok"]?.GetValue<bool>() == false && IsLoaded)
                     App.Shell?.Notice("暂时无法回到来源，可以在这里重新查看原句。", true, "查看原句", () => App.Shell?.OpenLookup(sentence));
             };
-            Ui.AutomationName(button, "继续学习 " + sentence);
-            ToolTipService.SetToolTip(button, "回到这句话继续学习");
+            Ui.AutomationName(button, $"继续学习 {preview} · {kind}");
+            ToolTipService.SetToolTip(button, title.Length > 0 ? $"回到来源 · {title}" : "回到这句话继续学习");
             recent.Children.Add(button);
+        }
+        if (contexts.Length > RecentLearning.PreviewCount)
+        {
+            recent.Children.Add(Ui.Link(recentView.Expanded ? "收起" : $"查看全部 {contexts.Length} 条", () =>
+            {
+                recentView.ToggleExpansion();
+                _ = RefreshRecent();
+            }));
         }
         if (recent.Children.Count == 0)
         {
