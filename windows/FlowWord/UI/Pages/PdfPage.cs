@@ -67,6 +67,31 @@ internal sealed class PdfPage : AppPage
         });
     }
 
+    private int questionRevision;
+
+    private async Task<JsonObject> AskRegion(JsonObject args)
+    {
+        var ticket = ++questionRevision;
+        if (args["image"] is not null && App.Settings.Get("flowword.image.settings.v1")?["enabled"]?.GetValue<bool>() == false)
+            throw new InvalidOperationException("识别图片需在设置中开启本机文字识别。");
+        Win32.GetCursorPos(out var anchor);
+        var input = args["text"]?.ToString()?.Trim() ?? "";
+        if (input.Length == 0 && args["image"]?.ToString() is { Length: > 0 and <= 24000000 } png)
+            input = (await HostCommands.OcrFromDataUrl("data:image/png;base64," + png)).Trim();
+        if (ticket != questionRevision || !IsLoaded || web.CoreWebView2?.Source != ReaderUrl ||
+            (!MainWindow.NoActivateTest && !Win32.IsOwn(Win32.GetForegroundWindow())))
+            throw new InvalidOperationException("阅读位置已变化，请重新框选。");
+        if (input.Length == 0) throw new InvalidOperationException("选区里没有读到文字，请放大后再框选。");
+        if (input.Length > 150000) throw new InvalidOperationException("请缩小选区后再提问。");
+        var number = Math.Clamp((int?)args["page"] ?? 1, 1, 1000);
+        var label = $"PDF · 第 {number} 页";
+        var source = new DesktopLearningSource("FloWord", label, "selection");
+        var explain = (bool?)args["explain"] == true && args["image"] is null && input.Length <= 6000;
+        if (!PassageQuestion.Open(input, anchor, label + (explain ? " · 讲解" : " · 提问"), source,
+            args["source"]?.ToString(), explain)) throw new InvalidOperationException("请先关闭一张提问卡再试。");
+        return new JsonObject { ["opened"] = true, ["explain"] = explain };
+    }
+
     private static async Task<JsonObject> Study(string command, JsonObject args)
     {
         var input = args["text"]?.ToString()?.Trim() ?? "";
@@ -102,6 +127,7 @@ internal sealed class PdfPage : AppPage
         if (instance is not { } owner || page != owner.web.CoreWebView2 || page.Source != ReaderUrl)
             throw new InvalidOperationException("请在本地 PDF 阅读器操作");
         if (command == "pdf:theme") return Colors();
+        if (command == "pdf:ask") return await owner.AskRegion(args);
         if (command is "pdf:define" or "pdf:bookmark") return await Study(command, args);
         if (command == "pdf:export") return await owner.Export(args["name"]?.ToString());
         var id = args["id"]?.ToString() ?? "";

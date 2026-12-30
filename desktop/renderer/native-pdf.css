@@ -71,17 +71,79 @@
 .np-paper [data-block] { cursor:pointer; }
 .np-paper [data-block]:hover { background:#aed4ff66; }
 .np-paper ::selection { background:#4595fd59; color:transparent; }
-.np-reader .np-paragraph {
-  width:100%; display:grid; grid-template-columns:22px 1fr; align-items:start; gap:8px; padding:11px 10px;
-  background:transparent; text-align:left; font-size:15px; line-height:1.75; overflow-wrap:anywhere;
-  margin:0 0 5px; border-color:transparent; white-space:pre-wrap;
+/* 译文跟随文本层次。每个段落只留一个定位标记，不在正文后重复添加操作行。 */
+.np-reading {container-type:inline-size}
+.np-reader .np-reading .np-ask-line:focus-visible{opacity:1}
+.np-reader .np-reading input[type=checkbox]{accent-color:var(--pdf-accent)}
+.np-reading-head {position:relative;z-index:3;min-height:46px;padding:7px 15px}
+.np-reading-title,.np-reading-actions{display:flex;gap:12px;align-items:center}
+.np-progress {font-size:12px;letter-spacing:.01em;color:var(--muted);font-variant-numeric:tabular-nums}
+.np-page-track{position:absolute;bottom:-1px;left:0;height:2px;border-radius:2px;background:var(--pdf-accent);transition:width .24s}
+.np-reader .np-type {font:600 16px/1.1 Georgia,serif;letter-spacing:-.03em;color:var(--ink)}
+.np-reader .np-type[aria-expanded=true] {background:var(--hover);color:var(--pdf-accent)}
+.np-typeset {position:absolute;right:10px;top:calc(100% + 6px);display:grid;gap:12px;width:min(245px,calc(100% - 20px));padding:15px;
+  background:var(--pdf-base);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px #0002;font-size:13px}
+.np-typeset>div {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.np-reader .np-typeset button {border:1px solid var(--border);min-width:32px}
+.np-typeset label {padding-top:10px;border-top:1px solid var(--border)}
+.np-reader button.np-ask{color:var(--pdf-accent);background:color-mix(in srgb,var(--pdf-accent) 8%,transparent);border-color:color-mix(in srgb,var(--pdf-accent) 28%,transparent)}
+.np-reader button.np-ask[aria-pressed=true],.np-reader button.np-ask[aria-pressed=true]:hover{background:var(--pdf-accent);color:var(--on-accent);transition:none}
+.np-paper[data-drawing=true],.np-paper[data-drawing=true] * {cursor:crosshair;touch-action:none;user-select:none}
+.np-paper[data-drawing=true]{overflow:hidden}
+.np-paper[data-drawing=true] [data-block]:hover{background:none}
+.np-region{pointer-events:none;position:absolute;z-index:6;border:2px solid #129a87;border-radius:4px;box-shadow:0 0 0 100vmax #0d20344d;background:#45d7ac24}
+.np-result{padding:12px clamp(8px,2.7cqw,24px) 24px;scrollbar-gutter:stable}
+.np-prose {
+  --space: .72em;--leading:1.68; --indent:1.2em;
+  width:min(100%,46em);margin-inline:auto;line-height:var(--leading);
+  font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
 }
-.np-reader .np-paragraph small { color:var(--muted); font-size:12px; line-height:26px; }
-.np-reader .np-paragraph span { min-width:0; }
-.np-reader .np-paragraph[data-focus=true] { background:color-mix(in srgb,var(--pdf-accent) 12%,transparent); border-color:color-mix(in srgb,var(--pdf-accent) 40%,transparent); }
-.np-reader .np-paragraph[data-ready=true] { font-size:16px; cursor:text; user-select:text; }
-.np-reader .np-paragraph[data-ready=true] span { user-select:text; }
-.np-paragraph em { color:var(--pdf-accent); display:block; font-size:13px; font-style:normal; }
+.np-prose[data-compact=true]{--space:.43em;--leading:1.5}
+.np-entry{display:grid;grid-template-columns:minmax(0,1fr) 30px;align-items:start;position:relative;
+  padding:0 6px 0 2px;border-radius:8px;scroll-margin:12px;color:var(--muted)}
+.np-entry+.np-entry:not([data-kind=text],[data-kind=subitem],[data-kind=continuation])::before{
+  content:'';position:absolute;inset:0 .8em auto;height:1px;background:color-mix(in srgb,var(--border) 60%,transparent);pointer-events:none
+}
+.np-prose .np-entry[data-kind=heading]+.np-entry::before,.np-prose .np-entry[data-selected=true]::before{display:none}
+.np-entry[data-translated=true]{color:var(--ink)}
+.np-entry[data-selected=true],.np-entry:focus-within {background:color-mix(in srgb,var(--pdf-accent) 8%,transparent)}
+.np-entry[data-selected=true]::after{position:absolute;content:'';inset:9px auto 9px 0;width:3px;border-radius:3px;background:var(--pdf-accent)}
+.np-entry:hover{background:color-mix(in srgb,var(--pdf-accent) 6%,transparent)}
+.np-reader .np-prose .np-paragraph,.np-reader .np-prose .np-paragraph:hover{
+  display:block;position:relative;align-self:stretch;width:100%;min-width:0;min-height:36px;
+  padding:var(--space) .45em var(--space) .85em;margin:0;background:none;border:none;
+  font:inherit;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-break:strict;
+  text-align:left;color:inherit;text-wrap:pretty;scroll-margin:12px
+}
+.np-prose .np-paragraph[data-ready=true],.np-prose .np-paragraph[data-ready=true] span{user-select:text;cursor:text}
+.np-reader .np-entry[data-kind=heading] .np-paragraph{font-size:1.18em;line-height:1.4;font-weight:650;letter-spacing:-.015em;padding-bottom:.2em;color:var(--ink)}
+.np-reader .np-entry:is([data-kind=item],[data-kind=subitem],[data-kind=continuation]) .np-paragraph{padding-left:calc(.85em + var(--indent))}
+.np-entry[data-kind=item] .np-paragraph::before{content:'';position:absolute;left:.86em;top:calc(var(--space) + var(--leading)*.5em - 2.6px);
+  width:5px;height:5px;background:currentColor;border-radius:50%;opacity:.55}
+.np-entry[data-translated=true] .np-paragraph::before{color:var(--pdf-accent);opacity:1}
+.np-reader .np-prose .np-entry:is([data-kind=continuation],[data-kind=subitem]) .np-paragraph{padding-top:.1em}
+.np-reader .np-prose .np-entry[data-kind=subitem] .np-paragraph::before{content:'–';position:absolute;left:.85em}
+.np-content,.np-echo,.np-subline,.np-error,.np-work{display:block}
+.np-content strong{color:var(--ink);font-weight:620}
+.np-subline{position:relative;padding-left:1.12em;margin-top:.21em;font-size:.95em}
+.np-subline::before{content:'';position:absolute;width:.52em;height:1px;left:0;top:calc(var(--leading)*.5em);background:currentColor;opacity:.56}
+.np-echo{font-size:.86em;color:var(--muted);line-height:1.55;margin-top:.45em}
+.np-error,.np-work{font-size:13px;color:var(--pdf-accent);margin-top:.28em}
+.np-error{color:#ad3722}.np-reader[data-dark=true] .np-error{color:#ffb6a6}
+.np-reader .np-entry .np-ask-line{
+  width:30px;min-height:30px;padding:0;margin:var(--space) 0 0;line-height:1;align-self:start;
+  color:var(--pdf-accent);background:transparent;border:0;opacity:0;transition:opacity .12s,background-color .12s}
+.np-entry:hover .np-ask-line,.np-entry:focus-within .np-ask-line,.np-entry[data-selected=true] .np-ask-line{opacity:1}
+.np-reader .np-entry .np-ask-line:hover{background:color-mix(in srgb,var(--pdf-accent) 14%,transparent)}
+@media(hover:none){.np-reader .np-entry .np-ask-line{opacity:.72}}
+@container (max-width:355px){
+  .np-reading-head{padding-inline:8px;gap:5px}
+  .np-reading-actions,.np-reading-title{gap:6px}
+  .np-progress{font-size:11px}
+  .np-prose{--indent:.86em}
+  .np-entry{padding-right:0;grid-template-columns:minmax(0,1fr) 26px}
+  .np-reader .np-entry .np-ask-line{width:26px}
+}
 .np-picked { border-radius:10px; border:1px solid var(--border); padding:8px 12px; margin-bottom:10px; }
 .np-picked p { margin:9px 0; line-height:1.7; overflow-wrap:anywhere; }
 .np-reader dialog { color:var(--ink); border:1px solid var(--border); border-radius:14px; background:var(--pdf-base); padding:24px; width:min(92vw,450px); }
@@ -96,7 +158,6 @@
   .np-reader :is(.np-toolbar,header,.np-bar) :is(button,select,.np-upload) { font-size:13px; padding-inline:7px; }
   .np-comparison {gap:7px;}
   .np-scroll {padding:7px;}
-  .np-reader .np-paragraph {grid-template-columns:16px 1fr; gap:4px; font-size:14px; padding:6px 4px;}
 }
 @media (max-width:510px) {
   .np-comparison { grid-template-columns:1fr; grid-template-rows:minmax(200px,1fr) minmax(200px,1fr); min-height:410px; }

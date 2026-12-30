@@ -5,15 +5,18 @@ import { Icon } from '../../src/ui/Icons';
 import { SpeechButton } from '../../src/ui/SpeechButton';
 import { SentenceAnalysis } from '../../src/ui/SentenceAnalysis';
 import { LANGUAGES } from '../../src/core/languages';
-import { extractParagraphs, splitForTranslation, type Paragraph } from './pdf-paragraphs';
+import { splitForTranslation } from './pdf-paragraphs';
 import '../../src/ui/floating.css';
 import './native-pdf.css';
+import { readingBlocks, type ReadingBlock } from './pdf-reading';
+import { ReaderHeader, ReadingRows, useReadingStyle } from './PdfReading';
+import { rectangle, relative, selectedRegion, type Point, type Question } from './pdf-region';
 import { identifyPdf, loadPdf, savePdfProgress, forgetPdf, type SavedPage } from './pdf-memory';
 import { wordAt, containingSentence, matchingParagraphs } from './pdf-study';
 
 GlobalWorkerOptions.workerSrc = worker;
 interface Palette { dark: boolean; accent: string; base: string; top?: string; far?: string; low?: string; edge?: string; target: string }
-interface PageInfo { number: number; blocks: Paragraph[]; warning?: string }
+interface PageInfo { number: number; blocks: ReadingBlock[]; warning?: string }
 interface Answer { text?: string; error?: string }
 interface Plan { pages: PageInfo[]; count: number; chars: number; missing: number }
 interface Job { controller: AbortController; whole: boolean }
@@ -22,19 +25,18 @@ const host = (window as unknown as { flowwordDesktop: {
   subscribe(callback: (data: { pdfTheme?: Palette }) => void): () => void;
 }}).flowwordDesktop;
 const options = [{ code: 'zh-CN', name: '简体中文' }, { code: 'zh-TW', name: '繁體中文' }, ...LANGUAGES];
-const key = (page: number, index: number) => page + '-' + index;
 const errorText = (error: unknown) => error instanceof Error && /[\u3400-\u9fff]/.test(error.message)
   ? error.message : '操作未完成，请重试';
 const isText = (text: string) => /\p{L}/u.test(text);
 
-async function readPage(pdf: PDFDocumentProxy, number: number): Promise<PageInfo> {
+async function readPage(pdf: PDFDocumentProxy, number: number, saved: ReadonlySet<string>): Promise<PageInfo> {
   try {
     const page = await pdf.getPage(number);
     const content = await page.getTextContent();
     const items = content.items.filter(item => 'str' in item);
     if (items.reduce((n, item) => n + item.str.length, 0) > 150000)
       return { number, blocks: [], warning: '本页文字超过 15 万字，请先拆分页面。' };
-    const blocks = extractParagraphs(items, page.getViewport({ scale: 1 }).height);
+    const blocks = readingBlocks(items, page.getViewport({ scale: 1 }).height, number, saved);
     return blocks.some(block => isText(block.text)) ? { number, blocks }
       : { number, blocks, warning: '本页没有可选文字。扫描页可使用屏幕取词。' };
   } catch { return { number, blocks: [], warning: '本页文字无法读取。' }; }
@@ -65,12 +67,23 @@ interface OriginalProps {
   zoom: number;
   select(text: string, index?: number): void;
   wordMode: boolean;
+  drawing:boolean;
+  ask:(question:Question)=>void;
+  warn:(message:string)=>void;
   pick(index: number): void;
 }
 
 // Canvas 负责原版图文，透明文字层只做选区和段落命中。缩放、换页后丢弃上一轮绘制。
-function Original({pdf,info,focus,zoom,select,pick,wordMode}: OriginalProps) {
+function Original({pdf,info,focus,zoom,select,pick,wordMode,drawing,ask,warn}: OriginalProps) {
   const frame = useRef<HTMLDivElement>(null);
+  const suppressClick=useRef(false);
+  const drag=useRef<{id:number;start:Point;shape:HTMLDivElement}|undefined>(undefined);
+  const clearDrag=()=>{drag.current?.shape.remove();drag.current=undefined;};
+  useEffect(()=>{
+    const cancel=(e:KeyboardEvent)=>{if(e.key==='Escape')clearDrag();};
+    window.addEventListener('keydown',cancel);
+    return ()=>{window.removeEventListener('keydown',cancel);clearDrag();};
+  },[drawing,zoom]);
   const sheet = useRef<HTMLDivElement>(null);
   const [width,setWidth] = useState(0);
   const [failed,setFailed] = useState(false);
@@ -103,7 +116,8 @@ function Original({pdf,info,focus,zoom,select,pick,wordMode}: OriginalProps) {
       const render = page.render({ canvas, viewport, transform:[ratio,0,0,ratio,0,0], background:'#fff' });
       draw = render;
       await render.promise;
-      if (cancelled || !info.blocks.length) return;
+      if (cancelled) return;
+      if (!info.blocks.length) { dest.dataset.rendered=String(info.number); return; }
       const content = await page.getTextContent();
       if (cancelled) return;
       layer = new TextLayer({ textContentSource:content, container:pageLayer, viewport });
@@ -132,7 +146,38 @@ function Original({pdf,info,focus,zoom,select,pick,wordMode}: OriginalProps) {
   return <div ref={frame} className="np-frame">
     {failed && <p role="alert">原页绘制失败，仍可在右侧查看文字。</p>}
     <div ref={sheet} className="np-paper" aria-label={'原版第 ' + info.number + ' 页'}
-      data-focus={focus} onKeyUp={takeSelection} onMouseUp={event => {
+      data-focus={focus} data-drawing={drawing}
+      onPointerDown={event=>{
+        suppressClick.current=drawing;
+        if(!drawing||event.button!==0||!event.isPrimary)return;
+        event.preventDefault();
+        const el=event.currentTarget;
+        if(!el.dataset.rendered){warn('原页正在绘制，请稍后框选');return;}
+        clearDrag();
+        window.getSelection()?.removeAllRanges();
+        const start=relative(el,event.clientX,event.clientY);
+        const shape=document.createElement('div');shape.className='np-region';
+        el.appendChild(shape);
+        el.setPointerCapture(event.pointerId);
+        drag.current={id:event.pointerId,start,shape};
+      }}
+      onPointerMove={event=>{
+        if(!drag.current||drag.current.id!==event.pointerId)return;
+        const box=rectangle(drag.current.start,relative(event.currentTarget,event.clientX,event.clientY));
+        Object.assign(drag.current.shape.style,{left:box.x+'px',top:box.y+'px',width:box.width+'px',height:box.height+'px'});
+      }}
+      onPointerUp={event=>{
+        if(!drawing||!drag.current||drag.current.id!==event.pointerId)return;
+        const el=event.currentTarget;
+        const area=rectangle(drag.current.start,relative(el,event.clientX,event.clientY));
+        const valid=drag.current.shape.isConnected;clearDrag();
+        if(!valid)return;
+        try{ask(selectedRegion(el,area));}
+        catch(error){warn(errorText(error));}
+      }}
+      onPointerCancel={clearDrag} onLostPointerCapture={clearDrag}
+      onKeyUp={()=>{if(!drawing)takeSelection();}} onMouseUp={event => {
+        if(drawing||suppressClick.current)return;
         if (event.button !== 0 || takeSelection()) return;
         const index = (event.target as HTMLElement).closest<HTMLElement>('[data-block]')?.dataset.block;
         if (index == null) return;
@@ -167,6 +212,11 @@ export function NativePdf() {
   const [focus,setFocus] = useState(-1);
   const [picked,setPicked] = useState('');
   const [wordMode,setWordMode] = useState(false);
+  const [drawing,setDrawing] = useState(false);
+  const [asking,setAsking]=useState(false);
+  const [over,setOver]=useState(-1);
+  const [appearance,setAppearance]=useReadingStyle();
+  const savedBlocks=useRef(new Set<string>());
   const [night,setNight] = useState(false);
   const [find,setFind] = useState(false);
   const [query,setQuery] = useState('');
@@ -287,14 +337,26 @@ export function NativePdf() {
     }
   }
 
+  async function ask(question:Question) {
+    if (asking || saving || !doc.current)return;
+    const ticket=revision.current;
+    setDrawing(false);setAsking(true);
+    setStatus(question.image?'正在本机识别选区…':'正在打开提问框…');
+    try {
+      const result=await host.invoke('pdf:ask',{...question,source,page});
+      if(ticket===revision.current)setStatus(result?.explain?'已请求讲解选中文字。':'已打开提问框。输入问题或直接回车讲解。');
+    } catch(error) {if(ticket===revision.current)setStatus(errorText(error));}
+    finally {setAsking(false);}
+  }
+
   function getPage(number:number) {
     let data = pages.current.get(number);
-    if (!data) { data = readPage(doc.current!,number); pages.current.set(number,data); }
+    if (!data) { data = readPage(doc.current!,number,savedBlocks.current); pages.current.set(number,data); }
     return data;
   }
   async function jump(number:number) {
-    if (!doc.current || number < 1 || number > total || saving || loading || updatingMemory)return;
-    position.current=number;
+    if (!doc.current || number < 1 || number > total || saving || loading || updatingMemory || asking)return;
+    setOver(-1);setDrawing(false);position.current=number;
     if (!job.current?.whole) stop('');
     select(''); setFocus(-1);setPage(number);setInfo(undefined);
     const version = ++revision.current;
@@ -361,6 +423,7 @@ export function NativePdf() {
     function keys(e:KeyboardEvent){
       if(!total || saving || loading || confirm.current?.open || clearDialog.current?.open || e.isComposing)return;
       const k=e.key.toLowerCase();
+      if(k==='escape' && drawing){e.preventDefault();setDrawing(false);setStatus('');return;}
       if(e.ctrlKey && k==='f'){
         e.preventDefault();setFind(true);
         requestAnimationFrame(()=>{searchBox.current?.focus();searchBox.current?.select();});return;
@@ -396,6 +459,8 @@ export function NativePdf() {
       const previous = doc.current;
       doc.current = replacement;
       setFind(false);setQuery('');seek.current=-1;
+      setDrawing(false);setOver(-1);
+      savedBlocks.current=new Set(saved?.answers.map(row=>row.block)??[]);
       pages.current.clear(); versions.current.clear(); setSavedCount(0); setFocus(-1);
       fileId.current=hash;
       remember.current=!!saved?.file;setKept(remember.current);
@@ -445,7 +510,11 @@ export function NativePdf() {
     setFocus(index);
     const parent = side === 'left' ? translated.current : original.current;
     const row = parent?.querySelector<HTMLElement>('[data-block="' + index + '"]');
-    row?.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(!row || !parent)return;
+    const driving=side==='left'?original.current:translated.current;
+    from.current=driving;
+    row.scrollIntoView({block:'nearest',inline:'nearest'});
+    requestAnimationFrame(()=>{ if(from.current===driving)from.current=null; });
   }
   async function prepareAll() {
     if (!doc.current || working || saving) return;
@@ -460,7 +529,7 @@ export function NativePdf() {
         data.pages.push(item);
         if (item.warning) data.missing++;
         item.blocks.forEach((block,i) => {
-          if (!answers.get(key(n,i))?.text && isText(block.text)) { data.count++;data.chars+=block.text.length; }
+          if (!answers.get(block.id)?.text && isText(block.text)) { data.count++;data.chars+=block.text.length; }
         });
       }
       if (!data.count) { stop(data.missing===total ? '没有可翻译的文字，原页仍可阅读。' : '可用文字已全部翻译。'); return; }
@@ -483,7 +552,7 @@ export function NativePdf() {
     try {
       for (const row of rows) {
         for (const [i,block] of row.blocks.entries()) {
-          const id = key(row.number,i);
+          const id = block.id;
           if ((index!=null && index!==i) || answers.get(id)?.text || !isText(block.text)) continue;
           signal.throwIfAborted();
           setActiveKey(id);
@@ -514,7 +583,7 @@ export function NativePdf() {
     if (!info || saving) return;
     locate(index,side);
     if (working || same || !isText(info.blocks[index]?.text ?? '')) return;
-    if (!answers.get(key(info.number,index))?.text) void run([info],index);
+    if (!answers.get(info.blocks[index]!.id)?.text) void run([info],index);
   }
   async function requestSelection() {
     if (!picked || picked.length>6000 || working || same) return;
@@ -531,7 +600,7 @@ export function NativePdf() {
     try {
       const completedPages = [...new Set([...answers.keys()].filter(k=>answers.get(k)?.text).map(k=>Number(k.split('-')[0])))];
       const rows = (await Promise.all(completedPages.map(n=>getPage(n))))
-        .filter(row => row.blocks.some((_,i) => answers.get(key(row.number,i))?.text))
+        .filter(row => row.blocks.some(block => answers.get(block.id)?.text))
         .sort((a,b)=>a.number-b.number);
       setPrinting(rows);setStatus('请选择保存目录，重名会自动编号。');
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -548,7 +617,7 @@ export function NativePdf() {
   } as CSSProperties;
   const fileInput = <label className={'np-upload' + (total ? '' : ' primary')}>
     <Icon name="pdf" size={19}/>{total ? '更换文件' : '打开本地 PDF'}
-    <input aria-label="打开本地PDF" type="file" accept=".pdf,application/pdf" disabled={saving || loading || updatingMemory}
+    <input aria-label="打开本地PDF" type="file" accept=".pdf,application/pdf" disabled={saving || loading || updatingMemory || asking}
       onClick={event => {event.currentTarget.value='';}} onChange={e=>void open(e.currentTarget.files?.[0])}/>
   </label>;
   function languages(type:'source'|'target'){
@@ -592,7 +661,8 @@ export function NativePdf() {
         <div className="np-toolbar">
           <div className="np-tools">{languages('source')}<Icon name="arrow"/>{languages('target')}
             <button aria-pressed={find} title="查找原文 Ctrl + F" onClick={()=>setFind(v=>!v)}>搜索</button>
-            <button aria-pressed={wordMode} title="点原文单词查义。按 Alt 点击也可查词" onClick={()=>setWordMode(v=>!v)}>点词</button>
+            <button className="np-ask" disabled={asking||saving||loading||!info} aria-pressed={drawing} title="在左边框出文字或图片，松手后输入问题。截图只在本机识别。" onClick={()=>{setDrawing(v=>!v);setStatus('');}}>✦ {drawing?'取消框选':'框选提问'}</button>
+            <button aria-pressed={wordMode} title="点原文单词查义。按 Alt 点击也可查词" onClick={()=>{setDrawing(false);setWordMode(v=>!v);}}>点词</button>
             <button aria-pressed={night} title="仅调整原页显示，不修改 PDF" onClick={()=>setNight(v=>!v)}>夜读</button>
           </div>
           <div className="np-tools">
@@ -615,7 +685,7 @@ export function NativePdf() {
         <div className="np-comparison" data-night={night}>
           <section>
             <div className="np-bar">
-              <strong>原版</strong>
+              <strong>{drawing?'拖动框选要提问的区域':'原版'}</strong>
               <div className="np-tools">
                 <button aria-label="缩小" disabled={zoom<=.75} onClick={()=>setZoom(v=>v-.25)}>−</button>
                 <button aria-label="适合宽度" onClick={()=>setZoom(1)}>{zoom===1?'适宽':Math.round(zoom*100)+'%'}</button>
@@ -624,20 +694,20 @@ export function NativePdf() {
             </div>
             <div className="np-scroll np-original" ref={original} onScroll={e=>syncScroll(e.currentTarget,translated.current)}>
               {info&&doc.current&&<Original key={info.number} info={info} pdf={doc.current} zoom={zoom} focus={focus}
-                wordMode={wordMode} select={(value,index)=>{ if (!job.current?.whole && !saving) {stop('');select(value,index);} }} pick={i=>pick(i,'left')}/>}
+                drawing={drawing} ask={q=>void ask(q)} warn={setStatus} wordMode={wordMode} select={(value,index)=>{ if (!job.current?.whole && !saving) {stop('');select(value,index);} }} pick={i=>pick(i,'left')}/>}
             </div>
           </section>
-          <section>
-            <div className="np-bar">
-              <strong>译文</strong>
-              <label><input type="checkbox" checked={linked} onChange={e=>setLinked(e.target.checked)}/>同步滚动</label>
-            </div>
+          <section className="np-reading">
+            <ReaderHeader blocks={info?.blocks??[]} answers={answers} linked={linked} link={setLinked} appearance={appearance} change={setAppearance}/>
             <div className="np-scroll np-result" ref={translated} onScroll={e=>syncScroll(e.currentTarget,original.current)}>
               {picked&&<div className="np-picked fw-app" data-theme={palette.dark?'dark':'light'}>
                 <div className="np-bar"><strong>选中内容</strong><button aria-label="关闭选文" onClick={()=>{if(!job.current?.whole)stop('');select('');}}><Icon name="close"/></button></div>
                 <p>{picked}</p>
                 {gloss&&<p className="np-gloss">{gloss} · 离线词典</p>}
-                <div className="np-tools"><button className="primary" disabled={picked.length>6000||working||same||saving} onClick={()=>void requestSelection()}>翻译选文</button>
+                <div className="np-tools">
+                  <button className="np-ask" disabled={asking||saving||picked.length>6000} title="直接发送选中文字，请 AI 讲解" onClick={()=>void ask({text:picked,explain:true})}>✦ AI 讲解</button>
+                  <button disabled={asking||saving} onClick={()=>void ask({text:picked})}>自定义提问</button>
+                  <button className="primary" disabled={picked.length>6000||working||same||saving} onClick={()=>void requestSelection()}>翻译选文</button>
                   <button disabled={picked.length>2000||working||star!=='ready'} onClick={()=>void bookmark()}>
                     {star==='saved'?'已收藏':star==='saving'?'收藏中…':'加入单词本'}</button>
                   <SpeechButton text={picked}/></div>
@@ -647,23 +717,16 @@ export function NativePdf() {
                 {picked.length<=1500&&<SentenceAnalysis key={picked} text={picked}/>}
               </div>}
               {info?.warning&&<p>{info.warning}</p>}
-              {!info?.warning&&info?.blocks.map((block,i)=>{
-                const id=key(info.number,i), answer=answers.get(id);
-                return <button className="np-paragraph" key={id} data-block={i} data-focus={i===focus}
-                  data-ready={!!answer?.text} onClick={()=>pick(i,'right')} aria-label={'第 '+(i+1)+' 段'}>
-                  <small>{i+1}</small>
-                  <span>{answer?.text??block.text}
-                    {isText(block.text)&&!answer?.text&&<em>{activeKey===id?'翻译中…':answer?.error?'重试 · '+answer.error:'点击翻译'}</em>}
-                  </span>
-                </button>;
-              })}
+              {info && !info.warning && <ReadingRows blocks={info.blocks} answers={answers} focus={focus} active={activeKey}
+                busy={asking||saving} same={same} appearance={appearance} onHover={setOver}
+                onPick={i=>pick(i,'right')} onAsk={text=>void ask({text})}/>}
             </div>
           </section>
         </div>
-        {focus>=0&&<style>{'.np-paper [data-block="'+focus+'"] {background: #ffce3d66;}'}</style>}
+        {!drawing&&(over>=0||focus>=0)&&<style>{'.np-paper [data-block="'+(over>=0?over:focus)+'"] {background: #ffce3d66;}'}</style>}
       </>}
       {memoryError&&<div role="alert">{memoryError}</div>}
-      <footer role="status">{loading?'正在本机读取文件…':status || (same ? '原文和译文语言相同，请选择不同的语言。'
+      <footer role="status">{drawing?(status||'在左侧原页拖动框选，松手直接提问 · Esc 取消 · 图片仅在本机识别'):loading?'正在本机读取文件…':status || (same ? '原文和译文语言相同，请选择不同的语言。'
         : total ? '点击原文或右侧段落翻译 · 仅向所选服务发送要翻译的文字' : '原文件保存在本机。点击翻译后才会发送相应文字。')}</footer>
       <dialog ref={clearDialog}><h2>清除所有 PDF 缓存？</h2>
         <p>移除本机记住的页码和译文。原文件、已导出的文件和词本都保留。</p>
@@ -686,7 +749,7 @@ export function NativePdf() {
     <article className="np-print">
       {printing.map(row=><section key={row.number}>
         <h1>{fileName.replace(/\.pdf$/i,'')} · 第 {row.number} 页</h1>
-        {row.blocks.map((block,i)=><p key={i}>{answers.get(key(row.number,i))?.text ?? (isText(block.text)?'〔此段尚未翻译〕':block.text)}</p>)}
+        {row.blocks.map((block,i)=><p key={i}>{answers.get(block.id)?.text ?? (isText(block.text)?'〔此段尚未翻译〕':block.text)}</p>)}
       </section>)}
     </article>
   </>;
