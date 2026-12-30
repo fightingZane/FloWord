@@ -103,6 +103,12 @@
   .np-reader { height:auto; min-height:100vh; }
 }
 @media (prefers-reduced-motion:reduce) { .np-reader * { transition:none!important; } }
+.np-reader button[aria-pressed=true] { border-color:var(--pdf-accent);color:var(--pdf-accent);background:var(--hover); }
+.np-comparison[data-night=true] .np-paper canvas { filter:invert(.9) hue-rotate(180deg); }
+.np-comparison[data-night=true] .np-paper { background:#181a1f; }
+.np-reader .np-find input[aria-label="搜索原文"]:not([type=file]):not([type=checkbox]) { width:clamp(140px,36%,420px);text-align:left;padding:6px 12px; }
+.np-find label {display:inline-flex;align-items:center;gap:4px;}
+.np-picked .np-gloss {color:var(--pdf-accent);font-weight:600}
 @media print {
   @page { size:A4; margin:17mm; }
   html[data-mode="pdf"],html[data-mode="pdf"] body,html[data-mode="pdf"] #root { display:block!important; height:auto!important; overflow:visible!important; background:#fff!important; margin:0!important; padding:0!important; color:#111!important; }

@@ -67,11 +67,42 @@ internal sealed class PdfPage : AppPage
         });
     }
 
+    private static async Task<JsonObject> Study(string command, JsonObject args)
+    {
+        var input = args["text"]?.ToString()?.Trim() ?? "";
+        if (input.Length is 0 or > 2000) throw new InvalidOperationException("请选择 2,000 字符以内的片段。");
+        var pair = new TextDirection(TextDirection.Checked(args["source"]?.ToString()),
+            TextDirection.Checked(args["target"]?.ToString())).Resolve(input);
+        var gloss = WordLookup.Local(input, pair.Source)?.FirstSense ?? "";
+        if (command == "pdf:define") return new JsonObject { ["meaning"] = gloss };
+        var answer = args["answer"]?.ToString()?.Trim() ?? "";
+        var term = pair.ChineseSource ? answer : input;
+        var language = pair.ChineseSource ? pair.Target : pair.Source;
+        if (!LearningLanguages.Known(language) || term.Length is 0 or > 2000)
+            throw new InvalidOperationException("请先将中文选文译成外语再收藏。");
+        var meaning = pair.ChineseSource ? input : answer.Length > 0 ? answer : gloss;
+        var paragraph = args["paragraph"]?.ToString()?.Trim();
+        var number = Math.Clamp((int?)args["page"] ?? 1, 1, 1000);
+        var title = Path.GetFileName(args["name"]?.ToString() ?? "PDF");
+        var reference = new DesktopLearningSource("FloWord", $"PDF · 第 {number} 页 · {title}", "selection");
+        var sentence = !pair.ChineseSource && paragraph is { Length: > 0 and <= 2000 } &&
+            paragraph.Contains(term, StringComparison.OrdinalIgnoreCase) ? paragraph : term;
+        var kind = term.Length > 150 || System.Text.RegularExpressions.Regex.IsMatch(term, @"[.!?。！？]$") ?
+            "sentence" : term.Contains(' ') ? "phrase" : "word";
+        var context = reference.Context(sentence, sentence == term ? meaning : "");
+        var entry = new JsonObject { ["kind"] = kind, ["text"] = term, ["translation"] = meaning, ["language"] = language,
+            ["tags"] = new JsonArray("PDF"), ["contexts"] = new JsonArray(context) };
+        var result = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = entry, ["fillMissingMeaning"] = true });
+        if (result["ok"]?.GetValue<bool>() != true) throw new InvalidOperationException(result["error"]?.ToString() ?? "收藏失败");
+        return new JsonObject { ["saved"] = true };
+    }
+
     internal static async Task<JsonNode?> Handle(CoreWebView2 page, string command, JsonObject args)
     {
         if (instance is not { } owner || page != owner.web.CoreWebView2 || page.Source != ReaderUrl)
             throw new InvalidOperationException("请在本地 PDF 阅读器操作");
         if (command == "pdf:theme") return Colors();
+        if (command is "pdf:define" or "pdf:bookmark") return await Study(command, args);
         if (command == "pdf:export") return await owner.Export(args["name"]?.ToString());
         var id = args["id"]?.ToString() ?? "";
         if (!Guid.TryParse(id, out _)) throw new InvalidOperationException("PDF 请求无效");
