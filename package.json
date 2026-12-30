@@ -20,6 +20,7 @@
     "native:test:speech": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -LocalSpeech",
     "native:test:caption-study": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -CaptionStudy",
     "native:test:translation": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -Translation",
+    "native:test:pdf-layout": "vitest run tests/pdf-reading.test.ts --maxWorkers=1 && playwright test tests/pdf-reading.spec.mjs --workers=1 --retries=0 --reporter=list --output=test-results/pdf-layout",
     "native:test:pdf": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -PdfOnly",
     "native:test:word-context": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -WordContext",
     "native:test:hotkey-choice": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-shortcut-choice.ps1",
