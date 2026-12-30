@@ -141,6 +141,7 @@ internal sealed partial class LookupPage : AppPage
         mode.SelectionChanged += (_, _) => RefreshMode();
         history = Ui.Button("查词历史", "\uE81C", ShowHistory);
         LoadHistory();
+        HistoryStatus();
         older = BrowseButton("\uE72B", "上一条查询", VirtualKey.Left, 1);
         newer = BrowseButton("\uE72A", "下一条查询", VirtualKey.Right, -1);
         UpdateArrows();
@@ -418,17 +419,7 @@ internal sealed partial class LookupPage : AppPage
                 var meaning = pair.ChineseSource ? text : result;
                 var code = pair.ChineseSource ? pair.Target : pair.Source;
                 if (term.Length <= 2000)
-                {
-                    var add = Ui.Button("加入单词本", "\uE734");
-                    add.Click += async (_, _) =>
-                    {
-                        add.IsEnabled = false;
-                        var kind = term.Length > 150 || Regex.IsMatch(term, @"[.!?。！？]$") ? "sentence" : term.Contains(' ') ? "phrase" : "word";
-                        if (await Save(term, meaning, kind, code)) add.Content = Ui.Text("已收藏");
-                        else add.IsEnabled = true;
-                    };
-                    actions.Children.Add(add);
-                }
+                    actions.Children.Add(SaveAction(term, meaning, code, current));
             }
             body.Children.Add(actions);
             if (options is { Length: > 1 })
@@ -498,6 +489,41 @@ internal sealed partial class LookupPage : AppPage
             ["count"] = recent.Count, ["saved"] = persistQueries, ["record"] = recordQueries,
             ["working"] = translating is not null, ["global"] = LearningLanguages.Current(),
         };
+    }
+
+    private static string KindOf(string text) => text.Length > 150 || Regex.IsMatch(text, @"[.!?。！？]$") ?
+        "sentence" : text.Contains(' ') ? "phrase" : "word";
+
+    private Button SaveAction(string term, string meaning, string code, int current)
+    {
+        var kind = KindOf(term);
+        var add = Ui.Button("加入单词本", "\uE734");
+        string? savedId = null;
+        bool writing = false;
+        async Task Refresh()
+        {
+            if (writing) return;
+            add.IsEnabled = false;
+            var state = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_BOOK_ENTRY", ["kind"] = kind,
+                ["text"] = term, ["language"] = code });
+            if (version != current) return;
+            savedId = state["entry"]?["id"]?.ToString();
+            var label = savedId is null ? "加入单词本" : "查看已收藏词条";
+            add.Content = Ui.Row(6, Ui.Icon(savedId is null ? "\uE734" : "\uE735", 15), Ui.Text(label));
+            Ui.AutomationName(add, label);
+            add.IsEnabled = true;
+        }
+        add.Loaded += async (_, _) => await Refresh();
+        add.Click += async (_, _) =>
+        {
+            if (writing || current != version) return;
+            if (savedId is { } id) { App.Shell?.Open("wordbook", new WordbookPage.EntryTarget(id, term, code)); return; }
+            writing = true;
+            add.IsEnabled = false;
+            try { await Save(term, meaning, kind, code); }
+            finally { writing = false; if (current == version) await Refresh(); }
+        };
+        return add;
     }
 
     private static async Task<bool> Save(string text, string meaning, string kind, string language)

@@ -72,6 +72,7 @@ public partial class App : Application
         if (Hotkeys.Errors.Length > 0) Shell.Notice(Hotkeys.Errors + "，可在设置里换一个", true);
         try { await engineStart; Trace("engine ready"); } catch (Exception error) { Shell.Notice("学习引擎启动失败：" + error.Message, true); Log(error); Trace("engine failed " + error.Message); }
         await Migration.RunPending();
+        BookBackup.Start();
         InputWatcher.Start(dispatcher); GlobalText.Start(); ClipboardTools.Start(); BrowserBridge.Start(dispatcher); LiveCaptionMode.SyncAutoBackground(); Trace("global text ready");
         Ball = new BallWindow(); Ball.Place(); Trace("ball placed");
         Capture.Prewarm(); Trace("capture prewarmed");

@@ -102,6 +102,37 @@ internal sealed partial class LookupPage
         historyHost.Visibility = Visibility.Collapsed;
     }
 
+    private void HistoryStatus()
+    {
+        var state = !recordQueries ? "已暂停" : persistQueries ? "本机" : "本次";
+        history.Content = Ui.Row(6, Ui.Icon("\uE81C", 15), Ui.Text("查词历史"), Ui.Caption(state));
+        ToolTipService.SetToolTip(history, !recordQueries ? "已暂停记录新查询" : persistQueries ? "退出后保留在本机" : "仅本次，退出后清空");
+    }
+
+    private static Button Star(Query item, string label)
+    {
+        var source = !item.Pair.ChineseSource;
+        var text = source ? item.Text : item.Result;
+        var meaning = source ? item.Result : item.Text;
+        var language = source ? item.Pair.Source : item.Pair.Target;
+        var star = Ui.IconButton("\uE734", "收藏历史查询 " + label, () => { }, 15);
+        if (!LearningLanguages.Known(language) || string.IsNullOrWhiteSpace(text) || text.Length > 2000)
+        {
+            star.Visibility = Visibility.Collapsed;
+            return star;
+        }
+        star.Click += async (_, _) =>
+        {
+            star.IsEnabled = false;
+            var kind = item.View == "sentence" ? "sentence" : item.View == "term" ? (text.Contains(' ') ? "phrase" : "word") : KindOf(text);
+            if (!await Save(text, meaning, kind, language)) { star.IsEnabled = true; return; }
+            star.Content = Ui.Icon("\uE735", 15, Ui.Accent);
+            ToolTipService.SetToolTip(star, "已收藏");
+            Ui.AutomationName(star, "已收藏 " + label);
+        };
+        return star;
+    }
+
     private void ShowHistory()
     {
         if (historyHost.Child is not null) { CloseHistory(); return; }
@@ -161,14 +192,14 @@ internal sealed partial class LookupPage
                     if (persistQueries) StoreHistory();
                     Refresh();
                 }, 14);
-                list.Children.Add(Ui.WithAction(button, remove, 4));
+                list.Children.Add(Ui.WithAction(button, Ui.Row(4, Star(item, shortText), remove), 4));
             }
             counting.Text = $"{list.Children.Count} 条 · 最多保留 {MaxQueries} 条";
             if (list.Children.Count == 0) list.Children.Add(Ui.Body2(recent.Count > 0 ? "没有匹配的记录" : "还没有查词历史"));
         }
         search.TextChanged += (_, _) => Refresh();
-        void ChangeRecord(object sender, RoutedEventArgs args) { recordQueries = record.IsChecked == true; StoreHistory(); }
-        void ChangePersistence(object sender, RoutedEventArgs args) { persistQueries = keep.IsChecked == true; StoreHistory(); }
+        void ChangeRecord(object sender, RoutedEventArgs args) { recordQueries = record.IsChecked == true; HistoryStatus(); StoreHistory(); }
+        void ChangePersistence(object sender, RoutedEventArgs args) { persistQueries = keep.IsChecked == true; HistoryStatus(); StoreHistory(); }
         record.Checked += ChangeRecord;
         record.Unchecked += ChangeRecord;
         keep.Checked += ChangePersistence;

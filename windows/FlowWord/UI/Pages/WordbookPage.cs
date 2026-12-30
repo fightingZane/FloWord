@@ -12,7 +12,7 @@ namespace FlowWord.UI.Pages;
 
 // WordbookPage 单词本：左边列表，右边详情。顶部语言筛选条（默认主学语言，「全部语言」时按语言分组，同一语系相邻）、搜索与筛选；
 // 可改状态、语言、标签、释义，删除可撤销，支持多选批量操作、导入导出备份
-internal sealed class WordbookPage : AppPage
+internal sealed partial class WordbookPage : AppPage
 {
     private const int PageSize = 40;
     private readonly WrapPanel languageBar = new() { LineSpacing = 6 };
@@ -82,6 +82,15 @@ internal sealed class WordbookPage : AppPage
         ankiSettingsItem.Click += (_, _) => App.Shell?.Open("settings", "features:wordbook");
         ankiMenu.Items.Add(sendAnkiItem);
         ankiMenu.Items.Add(exportCsvItem);
+        foreach (var (scope, all) in new[] { ("当前筛选结果", false), ("全部收藏", true) })
+        {
+            var group = new MenuFlyoutSubItem { Text = scope };
+            var send = new MenuFlyoutItem { Text = "发送到 Anki" };
+            var csv = new MenuFlyoutItem { Text = "另存为 CSV" };
+            send.Click += async (_, _) => await ExportScope(all, true);
+            csv.Click += async (_, _) => await ExportScope(all, false);
+            group.Items.Add(send); group.Items.Add(csv); ankiMenu.Items.Add(group);
+        }
         ankiMenu.Items.Add(new MenuFlyoutSeparator());
         ankiMenu.Items.Add(ankiSettingsItem);
         exportAnki.Flyout = ankiMenu;
@@ -134,7 +143,7 @@ internal sealed class WordbookPage : AppPage
                 updatePanes();
             }
         };
-        list.SelectionChanged += (_, _) => { SkipHeaders(); ShowDetail(); };
+        list.SelectionChanged += (_, _) => { if (guarding) return; SkipHeaders(); ShowDetail(); };
         var listHost = new Grid(); listHost.RowDefinitions.Add(new RowDefinition()); listHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         listHost.Children.Add(list);
         var pager = Ui.Wrap(6, previous, pageInfo, next, practiceSet, batchStatus, batchDelete); pager.Margin = new Thickness(0, 8, 0, 0); pageInfo.VerticalAlignment = VerticalAlignment.Center;
@@ -186,6 +195,7 @@ internal sealed class WordbookPage : AppPage
         Grid.SetRow(split, 2); page.Children.Add(split);
         updatePanes();
         Content = page;
+        KeyDown += WordbookKeys;
         void OnBookEvent(JsonObject value)
         {
             if (value["message"]?["type"]?.ToString() == "FLOWWORD_BOOK_CHANGED" && !saving && !editing)
@@ -390,10 +400,7 @@ internal sealed class WordbookPage : AppPage
         var filterCount = new[] { kind, status, source, tag }.Count(box => Value(box).Length > 0);
         showFilters.Content = filterCount == 0 ? "筛选" : $"筛选 · {filterCount}";
         var grouped = language.Length == 0 && MultiLanguage;
-        var query = new JsonObject { ["search"] = search.Text.Trim(), ["kind"] = Value(kind), ["status"] = Value(status), ["tag"] = Value(tag), ["sort"] = Value(sort), ["offset"] = offset, ["limit"] = PageSize };
-        if (Value(source) is { Length: > 0 } sourceId) query["sourceId"] = sourceId;
-        if (language.Length > 0) query["language"] = language;
-        if (grouped) query["groupByLanguage"] = true;
+        var query = CurrentQuery(offset, PageSize);
         JsonObject result;
         if (requestedId is { } id)
         {
@@ -498,7 +505,7 @@ internal sealed class WordbookPage : AppPage
         updatePanes();
         detailScroll.ChangeView(null, 0, null, true);
         detail.Children.Clear();
-        exportAnki.IsEnabled = true;
+        exportAnki.IsEnabled = !exportingScope;
         var many = list.SelectedItems.Count > 1;
         var label = many ? "练习所选" : "练习本页";
         practiceSet.Content = $"{label} · {(many ? list.SelectedItems.Count : entries.Count)}";
@@ -755,6 +762,7 @@ internal sealed class WordbookPage : AppPage
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.ShellHandle);
         var file = await picker.PickSaveFileAsync(); if (file is null) return;
         await Windows.Storage.FileIO.WriteTextAsync(file, result["backup"]!.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        if (BookBackup.Mode == "remind") await BookBackup.ManualSaved();
         App.Shell?.Notice("已导出到 " + file.Path + "（不含模型密钥）", false);
     }
 
@@ -763,6 +771,11 @@ internal sealed class WordbookPage : AppPage
         var ids = list.SelectedItems.OfType<ListViewItem>().Select(item => item.Tag?.ToString()).ToHashSet();
         var selected = entries.Where(entry => ids.Contains(entry["id"]?.ToString())).ToArray();
         if (selected.Length == 0) { App.Shell?.Notice("请先在左侧选择要导出的词条", true); return; }
+        await SendAnki(selected);
+    }
+
+    private async Task SendAnki(JsonObject[] selected)
+    {
         exportAnki.IsEnabled = false;
         try
         {
@@ -775,7 +788,7 @@ internal sealed class WordbookPage : AppPage
                 App.Shell?.Notice($"Anki 已新增 {added} 张、更新 {updated} 张。", false); return;
             }
             var error = result["error"]?.ToString() ?? (failed is { Count: > 0 } ? failed[0]?["error"]?.ToString() : null) ?? "Anki 导出失败";
-            var dialog = new ContentDialog { Title = "导出到 Anki", Content = Ui.Body2($"已新增 {added} 张、更新 {updated} 张。{error}"), PrimaryButtonText = "导出所选为 CSV", CloseButtonText = "关闭", XamlRoot = XamlRoot };
+            var dialog = new ContentDialog { Title = "导出到 Anki", Content = Ui.Body2($"已新增 {added} 张、更新 {updated} 张。{error}"), PrimaryButtonText = "改为导出 CSV", CloseButtonText = "关闭", XamlRoot = XamlRoot };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ExportCsv(selected);
         }
         catch (Exception error) { App.Shell?.Notice(error.Message, true); }
@@ -792,13 +805,19 @@ internal sealed class WordbookPage : AppPage
 
     private async Task ExportCsv(JsonObject[] entries)
     {
-        var result = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_ANKI_CSV", ["entries"] = new JsonArray(entries.Select(entry => entry.DeepClone()).ToArray()) });
-        if (result["csv"]?.ToString() is not { Length: > 0 } csv) { App.Shell?.Notice(result["error"]?.ToString() ?? "CSV 导出失败", true); return; }
+        var csv = new System.Text.StringBuilder();
+        foreach (var batch in entries.Chunk(50))
+        {
+            var result = await App.Engine.Send(new JsonObject { ["type"] = "DESKTOP_ANKI_CSV", ["entries"] = new JsonArray(batch.Select(entry => entry.DeepClone()).ToArray()) });
+            if (result["csv"]?.ToString() is not { Length: > 0 } part) { App.Shell?.Notice(result["error"]?.ToString() ?? "CSV 导出失败", true); return; }
+            if (csv.Length == 0) csv.Append(part);
+            else csv.Append(part.Split(new[] { "\r\n" }, 4, StringSplitOptions.None)[3]);
+        }
         var picker = new FileSavePicker { SuggestedFileName = $"FlowWord-Anki-{DateTime.Now:yyyyMMdd}" };
         picker.FileTypeChoices.Add("Anki CSV", [".csv"]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, App.ShellHandle);
         if (await picker.PickSaveFileAsync() is not { } file) return;
-        await Windows.Storage.FileIO.WriteTextAsync(file, csv);
+        await Windows.Storage.FileIO.WriteTextAsync(file, csv.ToString());
         App.Shell?.Notice($"已导出 {entries.Length} 条 CSV。", false);
     }
 
