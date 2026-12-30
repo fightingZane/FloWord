@@ -18,6 +18,9 @@ internal static partial class LiveTranslation
     private static CancellationTokenSource? session;
     private static SubtitleFiles.Cue[] cues = [];
     private static int previousIndex = -1;
+    private static int totalHits;
+    internal static int HitCount => totalHits + (translator?.Reused ?? 0);
+    internal static void ResetHitCount() => totalHits = -(translator?.Reused ?? 0);
     private static bool speech;
     private static long generation;
     private static readonly Stopwatch manual = new();
@@ -142,6 +145,7 @@ internal static partial class LiveTranslation
         previousIndex = int.MinValue;
         adjustment = 0;
         session = new CancellationTokenSource();
+        elapsed.Restart();
         strip ??= new Strip();
         strip.SetDirection(direction ?? TextDirection.Read("native.captionDirection"));
         translator = new CaptionTranslator((pair, text, token, ahead) => pair.Translate(text, token, ahead), strip.Render);
@@ -186,6 +190,8 @@ internal static partial class LiveTranslation
         if (last == line.Text && !line.Final) return;
         last = line.Text;
         speechFinal = line.Final;
+        speechEnd = Math.Max(0, elapsed.Elapsed.TotalSeconds - line.InferenceMs / 1000.0);
+        speechStart = Math.Max(0, speechEnd - line.AudioMs / 1000.0);
         var pair = CurrentDirection().Resolve(last);
         if (pair.Source == pair.Target || (!App.Settings.Flag("flowword.onlineTranslation.v1") &&
             !(pair.ChineseSource && pair.ChineseTarget)))
@@ -224,6 +230,7 @@ internal static partial class LiveTranslation
         session = null;
         App.Settings.Changed -= OnSettingsChanged;
         run.Cancel();
+        totalHits = HitCount;
         translator?.Dispose();
         translator = null;
         run.Dispose();
@@ -231,6 +238,8 @@ internal static partial class LiveTranslation
         detectedSpeech = TextDirection.Auto; utterance = -1;
         strip?.Clear();
         manual.Reset();
+        elapsed.Reset();
+        Keep(false);
         last = "";
         cues = []; future = [];
         speech = false;
@@ -330,7 +339,7 @@ internal static partial class LiveTranslation
             timing = Ui.Row(8, play, clock, Ui.Button("− 5 秒", null, () => adjustment = Math.Max(-manual.Elapsed.TotalSeconds, adjustment - 5)),
                 Ui.Button("+ 5 秒", null, () => adjustment += 5));
             source.TextAlignment = translated.TextAlignment = TextAlignment.Center;
-            var words = Ui.Stack(4, source, translated);
+            var words = Ui.Stack(4, source, reading, translated);
             words.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
             read = new ScrollViewer { Content = words, HorizontalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var layout = new Grid { RowSpacing = 6 };
@@ -340,7 +349,9 @@ internal static partial class LiveTranslation
             layout.Children.Add(line); Grid.SetRow(timing, 1); layout.Children.Add(timing);
             Grid.SetRow(read, 2); layout.Children.Add(read);
             background.Child = layout;
-            Content = background;
+            var canvas = new Grid();
+            canvas.Children.Add(background);
+            Content = canvas;
             idle = DispatcherQueue.CreateTimer();
             idle.IsRepeating = false;
             idle.Interval = TimeSpan.FromSeconds(2.1);
@@ -366,11 +377,12 @@ internal static partial class LiveTranslation
                 Win32.BeginDrag(Hwnd);
             }
             grip.PointerPressed += Drag;
-            words.PointerPressed += Drag;
+            words.PointerPressed += (s, e) => { if (!history.Held) Drag(s, e); };
             background.KeyDown += (_, args) =>
             {
                 if (args.Key != Windows.System.VirtualKey.Escape || direction.IsOpen) return;
                 args.Handled = true;
+                if (inspection?.CloseWord() == true) return;
                 if (history.Held) ToggleHold(); else Stop();
             };
             AppWindow.Changed += (_, args) =>
@@ -439,15 +451,17 @@ internal static partial class LiveTranslation
             var pair = CurrentDirection().Resolve(text);
             double? seconds = !speech && previousIndex >= 0 && previousIndex < cues.Length ? cues[previousIndex].Start : null;
             history.Receive(text, result, hint, !speech || speechFinal, new(pair.Source, pair.Target, speech, seconds));
+            Collect();
             CheckLateTranslation();
             PaintCaption();
         }
 
-        public void CommitLine() { history.Commit(); PaintCaption(); }
+        public void CommitLine() { history.Commit(); Collect(); PaintCaption(); }
         public void ClearHistory()
         {
             feedback++;
             history.Clear();
+            transcript.NewDirection();
             ClearStudy();
             PaintCaption();
         }
@@ -471,6 +485,7 @@ internal static partial class LiveTranslation
             // 通过键盘或辅助功能进入回看时，指针可能已离开悬浮窗。
             if (history.Held) { idle.Stop(); Controls(true); }
             PaintStudy(item);
+            UpdateInspection(item);
             if (source.Text != item.Original)
             {
                 source.Text = item.Original;
@@ -542,7 +557,7 @@ internal static partial class LiveTranslation
         [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
 
         protected override void RequestClose() => Stop();
-        public void Clear() { idle.Stop(); Hide(); ClearHistory(); copy.Content = Ui.Icon("\uE8C8", 14); }
+        public void Clear() { idle.Stop(); ClearHistory(); Hide(); compactHeight = 0; copy.Content = Ui.Icon("\uE8C8", 14); }
         [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
     }
 }

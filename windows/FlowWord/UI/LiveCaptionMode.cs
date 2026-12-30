@@ -157,7 +157,7 @@ internal static class LiveCaptionMode
                     InvalidDataException or FileNotFoundException or DirectoryNotFoundException => "本地语音模型缺失或损坏，请在视频字幕页重新安装。",
                     NotSupportedException => "当前音频格式不受支持，请将播放设备切换至 44.1 或 48 kHz。",
                     _ when error.GetBaseException() is DllNotFoundException or BadImageFormatException => "无法加载本地识别组件，请确认已完整解压 x64 程序。",
-                    _ => "无法启动本地听写，请检查默认播放设备和语音模型。",
+                    _ => "无法启动本地听写，请检查所选播放设备和语音模型。",
                 };
                 // 不在日志里记录音频、识别文字或设备名称。
                 App.Trace("local speech failed: " + error.GetType().Name);

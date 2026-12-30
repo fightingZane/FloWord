@@ -34,7 +34,30 @@ internal static class SpeechModel
         return data;
     }
 
-    public static async Task Install(IProgress<int> progress, CancellationToken token)
+    public static async Task Import(string path)
+    {
+        Directory.CreateDirectory(Folder);
+        var temp = Path.Combine(Folder, $"{FileName}.{Guid.NewGuid():N}.part");
+        try
+        {
+            await using (var source = File.OpenRead(path))
+            {
+                if (source.Length != Size) throw new InvalidDataException();
+                await using var copy = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
+                await source.CopyToAsync(copy);
+            }
+            await using (var candidate = File.OpenRead(temp))
+            {
+                if (candidate.Length != Size || Convert.ToHexString(await SHA256.HashDataAsync(candidate)) != Sha256)
+                    throw new InvalidDataException();
+            }
+            File.Move(temp, Location, true);
+            damaged = false;
+        }
+        finally { try { File.Delete(temp); } catch (Exception) { } }
+    }
+
+    public static async Task Install(IProgress<int> progress, CancellationToken token, bool mirror = false)
     {
         if (TestHooks.Enabled) throw new InvalidOperationException("隔离检查不下载模型");
         Directory.CreateDirectory(Folder);
@@ -44,7 +67,8 @@ internal static class SpeechModel
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(TimeSpan.FromMinutes(10));
             using var client = new HttpClient();
-            using var response = await client.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            var url = mirror ? Url.Replace("https://huggingface.co/", "https://hf-mirror.com/") : Url;
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             response.EnsureSuccessStatusCode();
             if (response.RequestMessage?.RequestUri?.Scheme != Uri.UriSchemeHttps ||
                 response.Content.Headers.ContentLength is long length && length != Size)

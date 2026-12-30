@@ -8,7 +8,7 @@ namespace FlowWord.UI.Pages;
 
 // VideoPage 「视频字幕」功能页：悬浮球、四档字幕来源运行状态与修复动作、听写模式、最近捕获的字幕句
 // 常用开关通过 FeatureOptions 与「设置 → 功能选项」双向同步
-internal sealed class VideoPage : AppPage
+internal sealed partial class VideoPage : AppPage
 {
     private readonly StackPanel root = Ui.Stack(18);
     private readonly StackPanel statusCard = Ui.Stack(8);
@@ -40,8 +40,9 @@ internal sealed class VideoPage : AppPage
         source.SelectionChanged += (_, _) => RefreshControls();
         var intro = Ui.Stack(10, Ui.Subtitle("悬浮双语字幕"), info,
             Ui.Wrap(8, source, languages.Root, stream),
-            Ui.Caption("音频只在本机处理。开启联网翻译时，字幕文字发往已选服务，可能计费。"));
+            Ui.Caption("只在本机识别所选设备的播放声音。联网翻译会发送字幕文字，可能计费。"));
         root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(intro, 156), 20));
+        root.Children.Add(AudioOptions());
         root.Children.Add(Ui.Wrap(8, Ui.Strong("点悬浮球暂停查词", 15), player, replay));
         var region = Ui.Button("框选字幕位置", "\uE8B3", () => _ = App.Subtitles.PickRegionFromMenu());
         var more = Ui.Link("全部选项", () => App.Shell?.Open("settings", "features:video"));
@@ -49,6 +50,17 @@ internal sealed class VideoPage : AppPage
         var corrections = new CaptionCorrections();
         root.Children.Add(Ui.Wrap(10, liveToggle, region, Ui.Link("字幕纠错", corrections.Toggle), more));
         root.Children.Add(corrections.Root);
+        var record = new CheckBox { Content = "本次保留字幕供导出", IsChecked = LiveTranslation.KeepTranscript };
+        var export = Ui.Button("导出 TXT / SRT", click: () => _ = LiveTranslation.Export());
+        var drop = Ui.Caption("从勾选起记录，关闭前导出。语音时间为估算，关闭或取消勾选即清空。");
+        void ShowTranscript()
+        {
+            record.IsChecked = LiveTranslation.KeepTranscript;
+            export.Visibility = drop.Visibility = LiveTranslation.KeepTranscript ? Visibility.Visible : Visibility.Collapsed;
+        }
+        record.Click += (_, _) => { LiveTranslation.Keep(record.IsChecked == true); ShowTranscript(); };
+        root.Children.Add(Ui.Stack(2, Ui.Wrap(8, record, export), drop));
+        ShowTranscript();
         root.Children.Add(Ui.Stack(8, Ui.Strong("最近字幕", 16), recent));
         var rows = FeatureOptions.VideoRows(full: false);
         root.Children.Add(rows[0]);
@@ -75,6 +87,8 @@ internal sealed class VideoPage : AppPage
             languages.Set(TextDirection.Read("native.captionDirection"));
             LiveCaptionMode.Changed += RefreshStatus;
             LiveTranslation.Changed += RefreshStatus;
+            LiveTranslation.Changed += ShowTranscript;
+            ShowTranscript();
             BrowserBridge.StatusChanged += bridgeHandler;
             App.Settings.Changed += settingsHandler;
             App.Engine.Event += engineHandler;
@@ -85,6 +99,7 @@ internal sealed class VideoPage : AppPage
         {
             LiveCaptionMode.Changed -= RefreshStatus;
             LiveTranslation.Changed -= RefreshStatus;
+            LiveTranslation.Changed -= ShowTranscript;
             BrowserBridge.StatusChanged -= bridgeHandler;
             App.Settings.Changed -= settingsHandler;
             App.Engine.Event -= engineHandler;
@@ -113,7 +128,7 @@ internal sealed class VideoPage : AppPage
             {
                 if (operation == installing) info.Text = $"下载本地语音模型 · {value}%";
             });
-            await SpeechModel.Install(progress, operation.Token);
+            await SpeechModel.Install(progress, operation.Token, useMirror.IsChecked == true);
             App.Shell?.Notice("模型已安装，点击「开始实时翻译」即可使用。", false);
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
@@ -129,10 +144,11 @@ internal sealed class VideoPage : AppPage
         bool active = LiveTranslation.Active, file = source.SelectedIndex == 1;
         var needModel = !file && !active && !SpeechModel.Present;
         source.IsEnabled = !active && installing is null;
+        useMirror.IsEnabled = needModel && installing is null;
         if (installing is null)
-            info.Text = needModel ? "首次使用需从 Hugging Face 下载 59.7 MB 多语言模型。"
+            info.Text = needModel ? "首次使用需安装 59.7 MB 模型，可展开下方选项导入本机文件或选择镜像。"
                 : file ? "跟随当前字幕文件或选择本机字幕，按时间轴预译后两句。"
-                : active ? "拖动字幕可移动，移入调语言和不透明度。点星收藏，再点练这句。"
+                : active ? "拖动字幕可移动，移入调语言和不透明度。停留后点词查义，点星收藏，再点练习。"
                 : "本地识别已就绪。左边选说话的语言，右边选译文。";
         var label = installing is not null ? "取消下载" : needModel ? "安装语音模型" : active ? "停止实时翻译" : "开始实时翻译";
         var glyph = active || installing is not null ? "\uE71A" : needModel ? "\uE896" : "\uE768";
