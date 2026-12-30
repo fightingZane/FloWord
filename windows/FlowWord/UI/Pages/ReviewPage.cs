@@ -62,7 +62,7 @@ internal sealed partial class ReviewPage : AppPage
                 if (busy || revealed) return;
                 foreach (var other in new[] { fill, choices, listen }) if (mode != other) other.IsChecked = false;
                 if (mode == choices) exampleIndex = 0;
-                typed = "";
+                ResetAnswer();
                 Show();
             };
         }
@@ -71,18 +71,19 @@ internal sealed partial class ReviewPage : AppPage
         Content = scroll;
         IsTabStop = true;
         KeyDown += OnKey;
-        Unloaded += (_, _) => { generation++; StopReading(); };
+        Unloaded += (_, _) => StopReading();
     }
-
-    public override void Shown(object? parameter) => _ = Start(parameter as PracticeTarget);
 
     private async Task Start(PracticeTarget? target = null)
     {
         StopReading();
+        resumeError = false;
+        stage.IsHitTestVisible = true;
         missed.Clear();
+        checkedAttempts = 0;
         practice = target is not null;
         var current = ++generation;
-        index = exampleIndex = 0; typed = ""; picked = null; revealed = false; busy = true; feedback = "";
+        index = exampleIndex = 0; ResetAnswer(); busy = true; feedback = "";
         Array.Clear(totals);
         cards.Clear();
         listen.IsEnabled = fill.IsEnabled = choices.IsEnabled = false;
@@ -115,6 +116,8 @@ internal sealed partial class ReviewPage : AppPage
     private void Show()
     {
         StopReading();
+        answerField = null;
+        counter.Foreground = Ui.Secondary;
         scroll.ChangeView(null, 0, null, true);
         stage.Children.Clear();
         progress.Maximum = Math.Max(1, cards.Count);
@@ -138,8 +141,7 @@ internal sealed partial class ReviewPage : AppPage
         if (cards[index]["demo"]?.GetValue<bool>() == true) counter.Text = $"示例练习  {index + 1} / {cards.Count}    ·    不写入单词本和复习记录";
         RenderCard(cards[index]["entry"]!.AsObject());
         if (feedback.Length > 0) stage.Children.Add(Ui.Caption(feedback));
-        if (IsLoaded) Focus(FocusState.Programmatic);
-        else DispatcherQueue.TryEnqueue(() => { if (IsLoaded) Focus(FocusState.Programmatic); });
+        if (answerField is null) DispatcherQueue.TryEnqueue(() => { if (IsLoaded && answerField is null && !MainWindow.NoActivateTest) Focus(FocusState.Programmatic); });
     }
 
     private void RenderCard(JsonObject entry)
@@ -153,6 +155,7 @@ internal sealed partial class ReviewPage : AppPage
             return;
         }
         var example = Example;
+        var dictation = Dictating && revealed ? Dictation.Compare(ListeningText, typed) : null;
         var mask = !revealed && (Filling || HasOptions && Quiz?["type"]?.ToString() == "cloze");
         var question = revealed ? "核对答案" : mask ? "原句中缺了哪个词？" :
             example is not null ? "高亮的部分在这里是什么意思？" : sentence ? "回想整句的意思" : "回想词义";
@@ -161,6 +164,7 @@ internal sealed partial class ReviewPage : AppPage
         {
             var original = example["sentence"]!.ToString();
             var line = ContextLine(example, mask);
+            MarkMissed(line, dictation);
             face.Children.Add(mask ? line : Ui.WithAction(line, LearningViews.SpeakButton(original, language)));
             var title = example["title"]?.ToString() ?? "收藏原句";
             if (mask && Answers.Any(answer => title.Contains(answer, StringComparison.OrdinalIgnoreCase))) title = "收藏原句";
@@ -171,11 +175,13 @@ internal sealed partial class ReviewPage : AppPage
         }
         else
         {
-            face.Children.Add(Ui.WithAction(Ui.Text(text, text.Length > 48 ? 22 : 29, FontWeights.SemiBold), LearningViews.SpeakButton(text, language)));
+            var line = Ui.Text(text, text.Length > 48 ? 22 : 29, FontWeights.SemiBold);
+            MarkMissed(line, dictation);
+            face.Children.Add(Ui.WithAction(line, LearningViews.SpeakButton(text, language)));
             if (!sentence && !revealed)
                 face.Children.Add(Ui.WithAction(Ui.Body2("还没有合适的原句。"), Ui.Link("补充例句", () => _ = AddExample(entry))));
         }
-        if (revealed) RenderAnswer(face, entry, language, text);
+        if (revealed) RenderAnswer(face, entry, language, text, dictation);
         stage.Children.Add(Ui.FeatureCard(face, 24));
         if (revealed && practice)
         {
@@ -199,10 +205,19 @@ internal sealed partial class ReviewPage : AppPage
         }
     }
 
-    private void RenderAnswer(StackPanel face, JsonObject entry, string language, string text)
+    private static void MarkMissed(TextBlock line, Dictation.Result? dictation)
+    {
+        if (dictation is not { Missing.Count: > 0 } || new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) return;
+        var marker = new TextHighlighter { Foreground = Ui.Critical, Background = Ui.Subtle };
+        foreach (var word in dictation.Missing)
+            marker.Ranges.Add(new TextRange { StartIndex = word.Index, Length = word.Length });
+        line.TextHighlighters.Add(marker);
+    }
+
+    private void RenderAnswer(StackPanel face, JsonObject entry, string language, string text, Dictation.Result? dictation)
     {
         face.Children.Add(new Border { Height = 1, Background = Ui.CardStroke });
-        if (Dictating) RenderDictationResult(face);
+        if (dictation is not null) RenderDictationResult(face, dictation, language);
         if (picked is { } choice)
         {
             var right = choice == CorrectIndex;
@@ -289,7 +304,7 @@ internal sealed partial class ReviewPage : AppPage
     {
         if (busy || revealed || Examples.Count < 2) return;
         exampleIndex = (exampleIndex + 1) % Examples.Count;
-        typed = "";
+        ResetAnswer();
         Show();
     }
 
@@ -317,9 +332,7 @@ internal sealed partial class ReviewPage : AppPage
             if (duplicate is not null) Examples.Remove(duplicate);
             Examples.Insert(0, added);
             exampleIndex = 0;
-            picked = null;
-            typed = "";
-            revealed = false;
+            ResetAnswer();
             choices.IsChecked = false;
             feedback = "例句已存入单词本，复习进度不变。";
         }
@@ -332,9 +345,9 @@ internal sealed partial class ReviewPage : AppPage
     private void FillActions()
     {
         var hint = Answers.Length > 1 ? "填写任意一处的原词形，回车核对" : "填写原句中的词或短语，回车核对";
-        var input = new TextBox { PlaceholderText = hint, FontSize = 16, MinHeight = 40, MaxLength = 150 };
+        var input = new TextBox { PlaceholderText = hint, FontSize = 16, MinHeight = 40, MaxLength = 150, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
         Ui.AutomationName(input, "句中填空答案");
-        input.TextChanged += (_, _) => typed = input.Text.Trim();
+        BindAnswer(input);
         input.KeyDown += (_, args) =>
         {
             if (args.Key != VirtualKey.Enter) return;
@@ -345,7 +358,6 @@ internal sealed partial class ReviewPage : AppPage
         submit.MinHeight = 40;
         stage.Children.Add(Ui.WithAction(input, submit));
         stage.Children.Add(Ui.Link("想不起来，查看答案", () => { typed = ""; Reveal(); }));
-        input.DispatcherQueue.TryEnqueue(() => { if (input.IsLoaded && !revealed) input.Focus(FocusState.Programmatic); });
     }
 
     private void QuestionActions()
@@ -396,14 +408,7 @@ internal sealed partial class ReviewPage : AppPage
     private void Summary()
     {
         counter.Text = $"已完成 {cards.Count} / {cards.Count} 条";
-        if (practice)
-        {
-            stage.Children.Add(Ui.FeatureCard(Ui.Stack(16, Ui.Subtitle($"练习完成，共 {cards.Count} 条"),
-                Ui.Body2("这次练习没有改动评分和下次复习时间。"),
-                Ui.Wrap(8, Ui.Button("再练一次", "\uE72C", () => { index = 0; Show(); }, accent: true),
-                    Ui.Button("今日复习", "\uE8EE", () => _ = Start()), Ui.Button("单词本", "\uE8F1", () => App.Shell?.Open("wordbook"))))));
-            return;
-        }
+        if (practice) { PracticeSummary(); return; }
         var counts = new Grid { ColumnSpacing = 8 };
         for (var i = 0; i < Grades.Length; i++)
         {
@@ -416,28 +421,8 @@ internal sealed partial class ReviewPage : AppPage
             Ui.Body2("评分已保存，下次复习时间会按记忆情况调整。"),
             Ui.Wrap(8, Ui.Button("再来一轮", "\uE72C", () => _ = Start(), accent: true), Ui.Button("单词本", "\uE8F1", () => App.Shell?.Open("wordbook")),
                 Ui.Button("回首页", "\uE80F", () => App.Shell?.Open("home"))))));
-        if (missed.Count > 0)
-        {
-            var terms = string.Join(" · ", missed.Select(card => card["entry"]?["text"]?.ToString()));
-            var label = Ui.Text(terms, 14, null, Ui.Secondary, false);
-            ToolTipService.SetToolTip(label, terms);
-            var retry = Ui.Button("再练错题", "\uE72C", PracticeMistakes, accent: true);
-            stage.Children.Add(Ui.Card(Ui.WithAction(Ui.Stack(4, Ui.Strong($"值得再练的 {missed.Count} 条"), label,
-                Ui.Caption("含填错、选错、重来和困难的词句，不重复评分。")), retry)));
-        }
+        OfferMistakes();
         Motion.Enter(stage.Children.Cast<UIElement>());
-    }
-
-    private void PracticeMistakes()
-    {
-        if (busy || missed.Count == 0) return;
-        cards.Clear();
-        cards.AddRange(missed);
-        index = 0;
-        practice = true;
-        feedback = "";
-        choices.IsChecked = false;
-        Show();
     }
 
     private void Reveal(int? choice = null)
@@ -465,18 +450,7 @@ internal sealed partial class ReviewPage : AppPage
             App.Shell?.Notice(result["error"]?.ToString() ?? "评分没有保存，请重试。", true, "重新加载", () => _ = Start());
             return;
         }
-        if (number < 2 || Recommended == 0)
-        {
-            var retry = (JsonObject)cards[index].DeepClone();
-            if (retry["examples"] is JsonArray { Count: > 1 } examples)
-            {
-                var alternateIndex = (exampleIndex + 1) % examples.Count;
-                var alternative = examples[alternateIndex]!;
-                examples.RemoveAt(alternateIndex);
-                examples.Insert(0, alternative);
-            }
-            missed.Add(retry);
-        }
+        if (number < 2 || Recommended == 0) MarkForPractice(alternate: true);
         totals[number]++;
         feedback = $"上一条已记为「{grade.Title}」";
         if ((long?)result["review"]?["dueAt"] is { } next)
@@ -488,21 +462,22 @@ internal sealed partial class ReviewPage : AppPage
     {
         if (!practice || !revealed || busy || index >= cards.Count) return;
         // 留在同一句和同一种练习模式。隐藏上一次的输入、提示与答案，不产生评分。
-        typed = "";
+        ResetAnswer();
         feedback = "";
-        picked = null;
-        revealed = false;
         Show();
     }
 
     private void Advance()
     {
         if (!revealed || busy || index >= cards.Count) return;
+        if (practice && (HasOptions || Filling || Dictating))
+        {
+            checkedAttempts++;
+            if (Recommended == 0) MarkForPractice(alternate: false);
+        }
         index++;
         exampleIndex = 0;
-        typed = "";
-        picked = null;
-        revealed = false;
+        ResetAnswer();
         Show();
     }
 
@@ -521,7 +496,7 @@ internal sealed partial class ReviewPage : AppPage
 
     internal async Task HandleKey(VirtualKey key, bool repeat)
     {
-        if (repeat || busy || index >= cards.Count || !IsReviewKey(key)) return;
+        if (repeat || busy || resumeError || index >= cards.Count || !IsReviewKey(key)) return;
         var confirm = key is VirtualKey.Space or VirtualKey.Enter;
         var number = (int)key - (int)(key >= VirtualKey.NumberPad1 ? VirtualKey.NumberPad1 : VirtualKey.Number1);
         if (revealed && practice) { if (confirm) Advance(); }

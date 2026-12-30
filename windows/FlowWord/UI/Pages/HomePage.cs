@@ -13,7 +13,11 @@ internal sealed class HomePage : AppPage
     private readonly TextBlock reviewCount = Ui.Text("—", 30, FontWeights.SemiBold, Ui.Accent);
     private readonly TextBlock reviewHint = Ui.Body2("正在读取复习计划…");
     private readonly Button startReview;
+    private readonly TextBlock reviewTitle = Ui.Strong("今日复习", 16);
+    private readonly ProgressBar reviewProgress = new() { Maximum = 1, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+    private readonly Border count;
     private bool freePractice;
+    private readonly HyperlinkButton continuePractice;
     private readonly StackPanel status = Ui.Stack(4);
     private readonly StackPanel recent = Ui.Stack(6);
     private int recentVersion, refreshVersion;
@@ -40,9 +44,16 @@ internal sealed class HomePage : AppPage
         var actions = Ui.Wrap(8, Ui.Row(6, capture, Ui.HotkeyBadge("capture")), clipboard, more);
         var hero = Ui.FeatureCard(StudyScene.WithArt(Ui.Stack(14, searchHeader, field.Root, actions), 215));
 
-        startReview = Ui.Button("开始复习", "\uE768", () => App.Shell?.Open("review", freePractice ? new ReviewPage.PracticeTarget() : null), accent: true);
-        var review = Ui.WithAction(Ui.Stack(2, Ui.Strong("今日复习", 16), reviewHint), startReview);
-        var count = new Border { MinWidth = 54, VerticalAlignment = VerticalAlignment.Center, Child = reviewCount };
+        startReview = Ui.Button("开始复习", "\uE768", () =>
+        {
+            if (App.Shell?.PendingReview is { } round && (!round.IsPractice || freePractice)) App.Shell.Open("review");
+            else if (freePractice) App.Shell?.Open("review", new ReviewPage.PracticeTarget());
+            else App.Shell?.OpenToday();
+        }, accent: true);
+        continuePractice = Ui.Link("继续练习", () => App.Shell?.Open("review"));
+        continuePractice.Visibility = Visibility.Collapsed;
+        var review = Ui.WithAction(Ui.Stack(2, reviewTitle, reviewHint, reviewProgress, continuePractice), startReview);
+        count = new Border { MinWidth = 54, VerticalAlignment = VerticalAlignment.Center, Child = reviewCount };
         var reviewRow = new Grid { ColumnSpacing = 10 };
         reviewRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         reviewRow.ColumnDefinitions.Add(new ColumnDefinition());
@@ -97,7 +108,10 @@ internal sealed class HomePage : AppPage
         if (version != refreshVersion) return;
         var count = summary["count"]?.GetValue<int>() ?? 0;
         freePractice = summary["ok"]?.GetValue<bool>() == true && count == 0;
-        var label = freePractice ? "自由练习" : "开始复习";
+        var round = App.Shell?.PendingReview;
+        var resume = round is not null && (!round.IsPractice || freePractice);
+        var label = resume ? (round!.IsPractice ? "继续练习" : "继续复习") : freePractice ? "自由练习" : "开始复习";
+        continuePractice.Visibility = round is { IsPractice: true } && !freePractice ? Visibility.Visible : Visibility.Collapsed;
         ((StackPanel)startReview.Content).Children.OfType<TextBlock>().First().Text = label;
         Ui.AutomationName(startReview, label);
         if (summary["ok"]?.GetValue<bool>() == false || summary["count"] is null)
@@ -115,6 +129,14 @@ internal sealed class HomePage : AppPage
                 > 10 => "先复习 10 条，完成后可继续下一轮。",
                 _ => $"本轮 {count} 条，按空格查看答案。",
             };
+        }
+        reviewTitle.Text = resume && round!.IsPractice ? (round.IsDemo ? "示例练习" : "自由练习") : "今日复习";
+        this.count.Visibility = resume ? Visibility.Collapsed : Visibility.Visible;
+        reviewProgress.Visibility = resume ? Visibility.Visible : Visibility.Collapsed;
+        if (resume)
+        {
+            reviewHint.Text = round!.ProgressLabel;
+            reviewProgress.Value = round.Progress;
         }
         await statusTask;
     }

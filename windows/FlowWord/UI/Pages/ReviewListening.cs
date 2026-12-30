@@ -36,9 +36,9 @@ internal sealed partial class ReviewPage
             IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,
         };
         Ui.AutomationName(input, "听写原句输入");
-        var hint = Ui.Text("", 17, FontWeights.SemiBold, Ui.Accent);
-        hint.Visibility = Visibility.Collapsed;
-        usedHint = false;
+        BindAnswer(input);
+        var hint = Ui.Text(usedHint ? Dictation.Hint(original) : "", 17, FontWeights.SemiBold, Ui.Accent);
+        hint.Visibility = usedHint ? Visibility.Visible : Visibility.Collapsed;
         var prompt = Ui.Subtitle("先听一遍，再写下原句");
         void Play(bool slow)
         {
@@ -85,12 +85,10 @@ internal sealed partial class ReviewPage
             if (!args.KeyStatus.WasKeyDown) { typed = input.Text.Trim(); Reveal(); }
         };
         stage.Children.Add(Ui.Wrap(10, submit, Ui.Link("查看原句", () => { typed = ""; Reveal(); })));
-        input.DispatcherQueue.TryEnqueue(() => { if (input.IsLoaded && !revealed) input.Focus(FocusState.Programmatic); });
     }
 
-    private void RenderDictationResult(StackPanel face)
+    private void RenderDictationResult(StackPanel face, Dictation.Result result, string language)
     {
-        var result = Dictation.Compare(ListeningText, typed);
         dictationCorrect = result.Correct;
         if (typed.Length == 0) { face.Children.Add(Ui.Body2("已显示原句，可以再听一次对照。")); return; }
         if (result.Correct)
@@ -100,7 +98,17 @@ internal sealed partial class ReviewPage
         }
         face.Children.Add(Ui.Body2("你写的是    " + typed));
         if (result.Missing.Count > 0)
-            face.Children.Add(Ui.Text("对照原句再听    " + string.Join(" · ", result.Missing.Select(word => word.Value)), 16, FontWeights.SemiBold, Ui.Critical));
+        {
+            var missed = Ui.Text("对照原句再听    " + string.Join(" · ", result.Missing.Select(word => word.Value)), 16, FontWeights.SemiBold, Ui.Critical);
+            var excerpt = Dictation.Excerpt(ListeningText, result);
+            if (excerpt.Length > 0 && Speech.Resolve(excerpt, language).HasVoice)
+            {
+                var replay = Ui.Button("慢听漏词附近", "\uE767", () => listeningRequest = Speech.ReadForPractice(excerpt, language, true));
+                ToolTipService.SetToolTip(replay, excerpt);
+                face.Children.Add(Ui.WithAction(missed, replay));
+            }
+            else face.Children.Add(missed);
+        }
         if (result.Extra.Count > 0)
             face.Children.Add(Ui.Body2("多写或写错    " + string.Join(" · ", result.Extra)));
     }

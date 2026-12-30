@@ -36,6 +36,12 @@ internal sealed class MainWindow : Window
     };
     public new bool Visible => AppWindow.IsVisible;
     internal ReviewPage? ActiveReview => host.Child as ReviewPage;
+    // 从词本单独练习时，把今天的排期留在原页。只有本次主窗口会话持有这些页面。
+    private ReviewPage? pausedDaily;
+    private static readonly object Today = new();
+    internal ReviewPage? PendingReview => pages.GetValueOrDefault("review") is ReviewPage { InProgress: true } round
+        ? round : pausedDaily is { InProgress: true } ? pausedDaily : null;
+    internal void OpenToday() => Open("review", Today);
     internal LookupPage? ActiveLookup => host.Child as LookupPage;
     internal bool SearchTipHidden => Content is Grid root && root.KeyboardAcceleratorPlacementMode == KeyboardAcceleratorPlacementMode.Hidden &&
         root.KeyboardAccelerators.Any(key => key.Key == VirtualKey.K && key.Modifiers == VirtualKeyModifiers.Control);
@@ -46,6 +52,7 @@ internal sealed class MainWindow : Window
     {
         Title = "FloWord";
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (NoActivateTest) Win32.NoActivate(hwnd);
         App.Trace("main: ctor start"); SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         AppWindow.SetIcon(Path.Combine(AppPaths.AppDir, "Assets", "FlowWord.ico"));
@@ -166,6 +173,22 @@ internal sealed class MainWindow : Window
     private void Navigate(string tag, object? parameter)
     {
         parameter ??= pendingParameter; pendingParameter = null;
+        if (tag == "review")
+        {
+            var active = pages.GetValueOrDefault(tag) as ReviewPage;
+            if (parameter is ReviewPage.PracticeTarget && active is { IsPractice: false, InProgress: true })
+            {
+                pausedDaily = active;
+                pages.Remove(tag);
+            }
+            else if (ReferenceEquals(parameter, Today) || (parameter is null && active?.InProgress != true && pausedDaily is not null))
+            {
+                if (pausedDaily is not null) pages[tag] = pausedDaily;
+                else if (active is { IsPractice: true, InProgress: true }) pages.Remove(tag);
+                pausedDaily = null;
+                parameter = null;
+            }
+        }
         if (!pages.TryGetValue(tag, out var page))
         {
             page = tag switch
@@ -183,7 +206,7 @@ internal sealed class MainWindow : Window
             };
             pages[tag] = page;
         }
-        if (current != tag)
+        if (current != tag || !ReferenceEquals(page, host.Child))
         {
             if (notice.ActionButton is null) { noticeTimer?.Cancel(); notice.IsOpen = false; }
             search.Visibility = page is HomePage or LookupPage ? Visibility.Collapsed : Visibility.Visible;
@@ -227,7 +250,15 @@ internal sealed class MainWindow : Window
         PaintWindow();
         var draft = (host.Child as HomePage)?.Draft;
         var queryDraft = (host.Child as LookupPage)?.Draft;
-        foreach (var tag in pages.Keys.Where(tag => tag is not ("browser" or "pdf")).ToList()) pages.Remove(tag);
+        foreach (var tag in pages.Keys.Where(tag => tag is not ("browser" or "pdf")).ToList())
+        {
+            if (pages[tag] is ReviewPage round && (round.InProgress || current == tag))
+            {
+                if (current == tag) round.RefreshTheme();
+                continue;
+            }
+            pages.Remove(tag);
+        }
         if (current is { } open && !pages.ContainsKey(open))
         {
             current = null;
