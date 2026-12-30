@@ -572,7 +572,23 @@ internal sealed partial class WordbookPage : AppPage
             if (editing) { App.Shell?.Notice("请先保存词条修改。", true); return; }
             App.Shell?.Open("review", new ReviewPage.PracticeTarget(entry["id"]!.ToString()));
         }, tooltip: "自由练习这条收藏，不改变复习进度");
-        detail.Children.Add(Ui.WithAction(Ui.Text(text, 23, FontWeights.SemiBold), Ui.Row(4, LearningViews.SpeakButton(text, entryLanguage), practice)));
+        var edit = Ui.Button("编辑", "\uE70F");
+        var heading = Ui.Text(text, text.Length > 40 ? 20 : 26, FontWeights.SemiBold);
+        heading.IsTextSelectionEnabled = true;
+        var tools = Ui.Row(4, LearningViews.SpeakButton(text, entryLanguage), practice, edit);
+        var titleRow = Ui.WithAction(heading, tools);
+        titleRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        titleRow.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        titleRow.SizeChanged += (_, args) =>
+        {
+            var stacked = args.NewSize.Width < 380 || text.Length > 26;
+            Grid.SetColumnSpan(heading, stacked ? 2 : 1);
+            Grid.SetColumn(tools, stacked ? 0 : 1);
+            Grid.SetColumnSpan(tools, stacked ? 2 : 1);
+            Grid.SetRow(tools, stacked ? 1 : 0);
+            titleRow.RowSpacing = stacked ? 6 : 0;
+        };
+        detail.Children.Add(titleRow);
         var meaning = new TextBox { Text = values.Meaning, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Header = "释义", MinHeight = 64 };
         var part = new TextBox { Text = values.Part, Header = "词性 / 分类", MinWidth = 140 };
         var tags = new TextBox { Text = values.Tags, Header = "标签（用逗号分隔）" };
@@ -610,16 +626,33 @@ internal sealed partial class WordbookPage : AppPage
         state.SelectionChanged += (_, _) => TrackEdits();
         languageBox.SelectionChanged += (_, _) => TrackEdits();
         TrackEdits();
-        detail.Children.Add(meaning);
         var extra = new Expander
         {
             Header = "学习状态、词性和标签", Content = Ui.Stack(10, editable, tags),
             IsExpanded = (values with { Meaning = original.Meaning }) != original,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
-        detail.Children.Add(extra);
-        detail.Children.Add(draftBar);
-        detail.Children.Add(Ui.Wrap(6, save, Ui.Button("删除", "\uE74D", () => _ = Delete(entry))));
+        var editorPanel = Ui.Stack(10, meaning, extra, draftBar, Ui.Wrap(6, save));
+        StackPanel readPanel = null!;
+        readPanel = ReadingFields(entry, original, () => ChangeEditor(true));
+        void ChangeEditor(bool open)
+        {
+            if (editor != editorVersion) return;
+            editorPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            readPanel.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+            edit.Content = Ui.Row(5, Ui.Icon(open ? "\uE8A5" : "\uE70F", 14), Ui.Text(open ? "阅读" : "编辑"));
+            Ui.AutomationName(edit, open ? "返回阅读" : "编辑词条");
+            if (open && meaning.IsLoaded) meaning.Focus(FocusState.Programmatic);
+        }
+        edit.Click += (_, _) =>
+        {
+            ChangeEditor(editorPanel.Visibility != Visibility.Visible);
+            if (editing && editorPanel.Visibility != Visibility.Visible)
+                App.Shell?.Notice("阅读时显示已保存的内容，点编辑可继续修改草稿。", false);
+        };
+        detail.Children.Add(readPanel);
+        detail.Children.Add(editorPanel);
+        ChangeEditor(draft is not null);
         var review = entry["review"] as JsonObject;
         if (review is not null) detail.Children.Add(Ui.Caption($"下次复习：{DateTimeOffset.FromUnixTimeMilliseconds(review["dueAt"]?.GetValue<long>() ?? 0).LocalDateTime:M月d日} · 已复习 {review["repetitions"]} 次"));
         FrameworkElement contextTitle = Ui.Strong("来源语境");
@@ -631,6 +664,9 @@ internal sealed partial class WordbookPage : AppPage
             }));
         var contexts = Ui.Stack(8, contextTitle, Ui.Caption("读取中…"));
         detail.Children.Add(contexts);
+        var delete = Ui.Button("删除", "\uE74D", () => _ = Delete(entry));
+        delete.Background = Ui.Subtle;
+        detail.Children.Add(delete);
         _ = LoadOccurrences(entry, contexts);
     }
 
@@ -652,10 +688,11 @@ internal sealed partial class WordbookPage : AppPage
                 if (local) App.Shell?.Open("lookup", new LookupPage.LocalSentence(sentence));
                 else if (capture is not null) await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REPLAY_SOURCE", ["source"] = capture.DeepClone() });
             });
-            var sourceBody = Ui.Stack(6, Ui.Text(sentence, 15));
+            var example = ExampleLine(sentence, entry["text"]?.ToString() ?? "", (int?)capture?["wordStart"]);
+            var sourceBody = Ui.Stack(7, Ui.WithAction(example, LearningViews.SpeakButton(sentence, LearningLanguages.EntryLanguage(entry))));
             var sentenceMeaning = capture?["translation"]?.ToString() ?? "";
             var contextual = occurrence["translation"]?.ToString() ?? "";
-            if (sentenceMeaning.Length > 0) sourceBody.Children.Add(Ui.Body2(sentenceMeaning));
+            if (sentenceMeaning.Length > 0 && sentenceMeaning != entry["translation"]?.ToString()) sourceBody.Children.Add(Ui.Body2(sentenceMeaning));
             if (entry["kind"]?.ToString() != "sentence")
             {
                 var edit = Ui.Link("改本句词义", async () =>
@@ -663,10 +700,10 @@ internal sealed partial class WordbookPage : AppPage
                     if (editing) { App.Shell?.Notice("请先保存上方的词条修改。", true); return; }
                     await ExampleEditor.EditMeaning(XamlRoot, occurrence["id"]!.ToString(), sentence, contextual);
                 });
-                sourceBody.Children.Add(Ui.WithAction(Ui.Caption(contextual.Length > 0 ? $"本句词义  {contextual}" : "本句暂无单独释义"), edit, 6));
+                sourceBody.Children.Add(Ui.WithAction(Ui.Text(contextual.Length > 0 ? $"本句词义  {contextual}" : "本句暂无单独释义", 13, FontWeights.SemiBold, Ui.Accent), edit, 6));
             }
             sourceBody.Children.Add(Ui.WithAction(Ui.Caption(title + time), back, 6));
-            host.Children.Add(new Border { Child = sourceBody, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(6), Background = Ui.Subtle });
+            host.Children.Add(Ui.Card(sourceBody, 14));
         }
     }
 

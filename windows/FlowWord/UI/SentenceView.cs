@@ -675,7 +675,7 @@ internal sealed partial class SentenceView : ICardContent
             version != textVersion ? Task.FromResult(false) : focused is not null ? BookmarkWord(focused)
                 : Save(value, meaning, kind, "未分类", sentence, unitMeaning, language),
             () => active && version == textVersion && (focused is null || this.word == focused), compact: true,
-            ask: value => { wordFlyout?.Hide(); AskCard.OpenFrom(Body, value, AskCard.SentenceAround(sentence ?? (Context.Length > 0 ? Context : text), value), Source, focused?.Hit.Language ?? Language, explain: true); }, language: focused?.Hit.Language ?? Language);
+            ask: value => { wordFlyout?.Hide(); AskCard.OpenFrom(WordHost, value, AskCard.SentenceAround(sentence ?? (Context.Length > 0 ? Context : text), value), Source, focused?.Hit.Language ?? Language, explain: true); }, language: focused?.Hit.Language ?? Language);
         var flyout = new Flyout { Content = new ScrollViewer { Content = panel, Width = 320, MaxHeight = 420, HorizontalScrollMode = ScrollMode.Disabled } };
         flyout.Closed += (_, _) =>
         {
@@ -685,7 +685,7 @@ internal sealed partial class SentenceView : ICardContent
             if (focused is not null && this.word == focused) CloseWord();
         };
         wordFlyout = flyout;
-        flyout.ShowAt(Body, new FlyoutShowOptions { Placement = FlyoutPlacementMode.Bottom });
+        flyout.ShowAt(WordHost, new FlyoutShowOptions { Placement = FlyoutPlacementMode.Bottom });
     }
 
     public async Task<bool> Save(string value, string meaning, string kind, string part, string? unitContext = null, string? unitTranslation = null, string? entryLanguage = null, bool includePicture = true, int? wordStart = null, string? wordMeaning = null)
@@ -721,6 +721,11 @@ internal sealed partial class SentenceView : ICardContent
                 lastSavedId = result["entry"]?["id"]?.ToString() ?? "";
                 lastSavedExamTags = (result["entry"]?["examTags"] as JsonArray)?.Select(item => item?.ToString()).OfType<string>().ToList() ?? new();
                 lastRecommendedExamTags = new List<string>(lastSavedExamTags);
+            }
+            if (inReview)
+            {
+                if (!ok) App.Shell?.Notice(result["error"]?.ToString() ?? "收藏失败", true);
+                return ok;
             }
             notice = ok ? (lastSavedExamTags.Count > 0 ? "已归入：" + string.Join(" · ", lastSavedExamTags) : "已加入单词本") : result["error"]?.ToString() ?? "收藏失败";
             Render();

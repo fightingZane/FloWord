@@ -16,6 +16,7 @@ internal sealed class WordTip : IDisposable
     private const double Margin = 8, Gap = 4;
     private readonly Grid root;
     private readonly Canvas layer = new();
+    private readonly Border shade = new() { IsHitTestVisible = false };
     private readonly ScrollViewer? ownerScroll;
     private readonly Border surface;
     private readonly ScrollViewer scroll;
@@ -54,8 +55,16 @@ internal sealed class WordTip : IDisposable
         {
             Child = scroll, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
             BorderBrush = Ui.Res("DividerStrokeColorDefaultBrush"), Background = Ui.Res("SolidBackgroundFillColorBaseBrush"),
-            RequestedTheme = Theme.Requested, Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 24),
+            RequestedTheme = Theme.Requested, Shadow = new ThemeShadow(), Translation = new System.Numerics.Vector3(0, 0, 42),
         };
+        if (!new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+        {
+            shade.Background = Theme.Paint("#030D16", Theme.EffectiveDark ? (byte)72 : (byte)32);
+            Grid.SetRowSpan(shade, Math.Max(1, root.RowDefinitions.Count));
+            Grid.SetColumnSpan(shade, Math.Max(1, root.ColumnDefinitions.Count));
+            Canvas.SetZIndex(shade, 99);
+            root.Children.Add(shade);
+        }
         Grid.SetRowSpan(layer, Math.Max(1, root.RowDefinitions.Count));
         Grid.SetColumnSpan(layer, Math.Max(1, root.ColumnDefinitions.Count));
         Canvas.SetZIndex(layer, 100);
@@ -200,6 +209,7 @@ internal sealed class WordTip : IDisposable
         root.PreviewKeyDown -= OnKey;
         link.UnderlineStyle = UnderlineStyle.None;
         root.Children.Remove(layer);
+        if (shade.Parent == root) root.Children.Remove(shade);
         scroll.Content = null;
     }
 }

@@ -25,6 +25,26 @@ internal sealed partial class SentenceView
 
     private WordPanel? word;
     private WordTip? wordTip;
+    private bool inReview;
+    private string? reviewingWord;
+    private FrameworkElement? reviewAnchor;
+    private FrameworkElement WordHost => reviewAnchor ?? Body;
+    internal bool Inspecting => word is not null;
+
+    // 复习页只在揭晓后生成可点击的行。范围来自出题时的实际词位，保留同词多义的高亮。
+    internal TextBlock ReviewLine(string original, string meaning, string code, double size, JsonArray? highlights, string? reviewed)
+    {
+        inReview = true;
+        reviewingWord = reviewed;
+        initialLanguage = code;
+        text = original;
+        translation = meaning;
+        status = "ready";
+        var line = (TextBlock)WordLine([], original, size, highlights: highlights);
+        reviewAnchor = line;
+        Ui.AutomationName(line, original);
+        return line;
+    }
 
     internal bool CloseWord()
     {
@@ -38,7 +58,7 @@ internal sealed partial class SentenceView
 
     // 高亮的多词表达仍按单词命中。词组整义保留在原有的重点表达和旁注入口。
     private FrameworkElement WordLine(IEnumerable<Mark> marks, string? source = null, double? size = null,
-        string? unitId = null, bool notes = false)
+        string? unitId = null, bool notes = false, JsonArray? highlights = null)
     {
         var original = source ?? text;
         var font = size ?? (translation.Length > 0 ? 15.5 : 17);
@@ -62,11 +82,13 @@ internal sealed partial class SentenceView
                 if (token.Start > position) line.Inlines.Add(new Run { Text = original[position..token.Start] });
                 var raw = original[token.Start..token.End];
                 var marked = ranges.FirstOrDefault(r => token.Start >= r.Start && token.End <= r.End).Mark;
+                var highlight = marked is not null || highlights?.OfType<JsonObject>().Any(range =>
+                    (int?)range["start"] <= token.Start && (int?)range["end"] >= token.End) == true;
                 var selected = word is { } current && current.UnitId == unitId && current.Start == token.Start;
                 var link = new Hyperlink
                 {
-                    Foreground = marked is not null ? accent : normal,
-                    FontWeight = marked is not null ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = highlight ? accent : normal,
+                    FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
                     UnderlineStyle = selected ? UnderlineStyle.Single : UnderlineStyle.None,
                 };
                 Ui.AutomationName(link, "查词 " + raw);
@@ -117,13 +139,17 @@ internal sealed partial class SentenceView
         if (same || !line.IsLoaded || line.XamlRoot.Content is not Grid) return;
         if (!IsReady || editing || changing || detached) return;
         var hit = WordInSentence.Find(original, token, Language ?? LearningLanguages.Primary, unitId is null ? Context : "");
-        var language = PassageLanguage(hit.Sentence);
+        var language = inReview ? hit.Language : PassageLanguage(hit.Sentence);
         hit = hit with { Language = language };
         var match = expressions.OfType<JsonObject>().FirstOrDefault(item =>
             expression is not null && item["text"]?.ToString().Equals(expression, StringComparison.OrdinalIgnoreCase) == true);
         var note = WordExplanation.Local(hit, expression ?? "", match?["meaning"]?.ToString() ?? "",
             match?["partOfSpeech"]?.ToString() ?? "", match?["reason"]?.ToString() ?? "", TranslationOf(hit, unitId));
         var current = word = new WordPanel(hit, token.Start, unitId, expression, WordLookup.Local(hit.Word, language), note);
+        // 避免重复收藏当前考词，造成后续评分版本冲突。
+        current.Bookmarked = reviewingWord is not null &&
+            (reviewingWord.Equals(hit.Word, StringComparison.OrdinalIgnoreCase) ||
+             reviewingWord.Equals(current.Definition?.Word, StringComparison.OrdinalIgnoreCase));
         current.Busy = AskPresets.AutoWord && App.Settings.Flag("flowword.onlineTranslation.v1");
         wordTip = new WordTip(line, link, pressed, () => { if (word == current && wordFlyout is null) CloseWord(); });
         RefreshWord(current);
@@ -209,7 +235,7 @@ internal sealed partial class SentenceView
         add.Padding = new Thickness(6);
         Ui.AutomationName(add, (panel.Bookmarked ? "已收藏单词 " : "收藏单词 ") + hit.Word);
         add.IsEnabled = !panel.Bookmarked && !panel.Saving && !panel.Busy;
-        ToolTipService.SetToolTip(add, "保存这个词和它所在的句子");
+        ToolTipService.SetToolTip(add, panel.Bookmarked ? "已在单词本" : "保存这个词和它所在的句子");
         add.Click += async (_, _) =>
         {
             if (word != panel || panel.Saving || panel.Busy || panel.Bookmarked) return;
@@ -273,7 +299,7 @@ internal sealed partial class SentenceView
         if (panel.Phrase is { } phrase && !phrase.Equals(hit.Word, StringComparison.OrdinalIgnoreCase) && HasPopupTools)
             Link("看整组表达", () => ToggleExpression(phrase));
         if (!panel.Busy) Link("更多例句", () => ShowWord(hit.Word, hit.Sentence, panel));
-        Link("问这个词", () => { CloseWord(); AskCard.OpenFrom(Body, hit.Word, hit.Sentence, Source, hit.Language); });
+        Link("问这个词", () => { CloseWord(); AskCard.OpenFrom(WordHost, hit.Word, hit.Sentence, Source, hit.Language); });
         body.Children.Add(actions);
         wordTip.Show(body);
     }

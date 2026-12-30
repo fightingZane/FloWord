@@ -24,6 +24,7 @@ internal sealed partial class ReviewPage : AppPage
     private readonly List<JsonObject> cards = new();
     private readonly List<JsonObject> missed = new();
     private bool practice;
+    private SentenceView? inspection;
     private readonly int[] totals = new int[4];
     private int index, generation, exampleIndex;
     private string typed = "";
@@ -69,7 +70,7 @@ internal sealed partial class ReviewPage : AppPage
             };
         }
         var header = Ui.WithAction(Ui.Title("复习"), Ui.Row(6, fill, choices, listen));
-        undoLink = Ui.Link("撤销上条", () => _ = UndoLast());
+        undoLink = Ui.Link("撤销上条  Ctrl+Z", () => _ = UndoLast());
         undoLink.Visibility = Visibility.Collapsed;
         Ui.AutomationName(undoLink, "撤销上条");
         ToolTipService.SetToolTip(undoLink, "撤销上次评分或掌握标记 · Ctrl + Z");
@@ -77,12 +78,13 @@ internal sealed partial class ReviewPage : AppPage
         Content = scroll;
         IsTabStop = true;
         KeyDown += OnKey;
-        Unloaded += (_, _) => StopReading();
+        Unloaded += (_, _) => { StopReading(); EndInspection(); };
     }
 
     private async Task Start(PracticeTarget? target = null)
     {
         StopReading();
+        EndInspection();
         resumeError = false;
         stage.IsHitTestVisible = true;
         lastChange = null;
@@ -123,8 +125,23 @@ internal sealed partial class ReviewPage : AppPage
         Show();
     }
 
+    private void EndInspection()
+    {
+        inspection?.Cancel();
+        inspection = null;
+    }
+
+    private TextBlock RevealedLine(string sentence, string answer, string language, double size, JsonArray? highlights = null)
+    {
+        inspection = new SentenceView { Tag = "复习点词", Source = new DesktopLearningSource("FloWord", "复习原句", "selection") };
+        var entry = cards[index]["entry"]!;
+        var reviewed = !practice && entry["kind"]?.ToString() == "word" ? entry["text"]?.ToString() : null;
+        return inspection.ReviewLine(sentence, answer, language, size, highlights, reviewed);
+    }
+
     private void Show()
     {
+        EndInspection();
         StopReading();
         answerField = null;
         counter.Foreground = Ui.Secondary;
@@ -175,7 +192,8 @@ internal sealed partial class ReviewPage : AppPage
         if (example is not null)
         {
             var original = example["sentence"]!.ToString();
-            var line = ContextLine(example, mask);
+            var line = revealed ? RevealedLine(original, example["translation"]?.ToString() ?? "", language,
+                original.Length > 100 ? 20 : 24, example["ranges"] as JsonArray) : ContextLine(example, mask);
             MarkMissed(line, dictation);
             face.Children.Add(Ui.WithAction(line, ReadingButton(original, language)));
             var title = example["title"]?.ToString() ?? "收藏原句";
@@ -187,12 +205,14 @@ internal sealed partial class ReviewPage : AppPage
         }
         else
         {
-            var line = Ui.Text(text, text.Length > 48 ? 22 : 29, FontWeights.SemiBold);
+            var line = revealed && sentence ? RevealedLine(text, entry["translation"]?.ToString() ?? "", language, 22)
+                : Ui.Text(text, text.Length > 48 ? 22 : 29, FontWeights.SemiBold);
             MarkMissed(line, dictation);
             face.Children.Add(Ui.WithAction(line, ReadingButton(text, language)));
             if (!sentence && !revealed)
                 face.Children.Add(Ui.WithAction(Ui.Body2("还没有合适的原句。"), Ui.Link("补充例句", () => _ = AddExample(entry))));
         }
+        if (revealed && inspection is not null) face.Children.Add(Ui.Caption("点原句里的单词查义，点星带句收藏"));
         if (revealed) RenderAnswer(face, entry, language, text, dictation);
         stage.Children.Add(Ui.FeatureCard(face, 24));
         if (revealed && practice)
@@ -416,7 +436,8 @@ internal sealed partial class ReviewPage : AppPage
             Grid.SetColumn(button, i); grades.Children.Add(button);
         }
         stage.Children.Add(grades);
-        var known = Ui.Link("已掌握", () => _ = Rate(-1));
+        var known = Ui.Link("已掌握  M", () => _ = Rate(-1));
+        Ui.AutomationName(known, "已掌握");
         ToolTipService.SetToolTip(known, "不再加入到期复习 · M，可撤销");
         stage.Children.Add(Ui.WithAction(Ui.Body2($"按 1–4 评分，空格选「{Grades[Recommended].Title}」。下次间隔为预估。"), known));
     }
@@ -521,6 +542,7 @@ internal sealed partial class ReviewPage : AppPage
 
     private async void OnKey(object sender, KeyRoutedEventArgs args)
     {
+        if (inspection?.Inspecting == true || args.OriginalSource is Hyperlink) return;
         if (!args.Handled && args.OriginalSource is not TextBox && FocusManager.GetFocusedElement(XamlRoot) is not TextBox &&
             !busy && !practice && !args.KeyStatus.WasKeyDown && !resumeError)
         {

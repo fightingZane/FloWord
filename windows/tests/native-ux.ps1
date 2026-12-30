@@ -86,6 +86,7 @@ try {
     [void](Invoke-UxCommand @{type='resize-main';width=[int](741*$scale);height=[int](760*$scale)})
     Open-UxPage 'lookup' 'rookie'
     Invoke-UxButton $main '查看已收藏词条'
+    Invoke-UxButton $main '编辑词条'
     $edits = $main.FindAll($T::Descendants, $C::new($A::IsValuePatternAvailableProperty, $true))
     Add-UxCheck '直达收藏选中正确词条' (@($edits | Where-Object { $_.GetCurrentPattern($V).Current.Value -eq '新手' }).Count -eq 1) 'rookie'
     Open-UxPage 'review'
@@ -141,6 +142,7 @@ try {
     }
     Open-UxPage 'lookup' 'art'
     Invoke-UxButton $main '查看已收藏词条'
+    Invoke-UxButton $main '编辑词条'
     $edits = $main.FindAll($T::Descendants, $C::new($A::IsValuePatternAvailableProperty, $true))
     Add-UxCheck '短词在第 2 页也能精确直达' (@($edits | Where-Object { $_.GetCurrentPattern($V).Current.Value -eq '艺术' }).Count -eq 1) '42 条相似短语 + art'
     Save-UxShot $main 'book-exact'
@@ -162,6 +164,7 @@ try {
     Add-UxCheck '选择题想不起来默认重来' ($skipped.index -eq 1 -and $afterSkip.review.lastGrade -eq 'forgot') "$($afterSkip.review.lastGrade)"
     Open-UxPage 'lookup' 'rookie'
     Invoke-UxButton $main '查看已收藏词条'
+    Invoke-UxButton $main '编辑词条'
     $edit = $main.FindAll($T::Descendants, $C::new($A::IsValuePatternAvailableProperty, $true)) | Where-Object { $_.GetCurrentPattern($V).Current.Value -eq '新手' } | Select-Object -First 1
     if (!$edit) { throw '缺少释义框，无法核验冲突保护' }
     $edit.GetCurrentPattern($V).SetValue('尚未提交的输入')
