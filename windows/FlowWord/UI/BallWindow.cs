@@ -411,6 +411,7 @@ internal sealed partial class BallWindow
             (1, App.Subtitles.IsActive || pausedVideo ? "继续播放" : "暂停并翻译字幕", false),
             (16, "重读本句", false), (0, "", false),
             (2, "框选翻译\t" + Hotkeys.Label(App.Hotkeys.Shortcut("capture")), false),
+            (24, "框选提问\t" + (App.Hotkeys.IsBound("capture-ask") ? Hotkeys.Label(App.Hotkeys.Shortcut("capture-ask")) : ""), false),
             (19, "翻译剪贴板", false), (9, dueCount > 0 ? $"复习  ·  {DueLabel} 条" : "复习", false),
             (13, GlobalText.Paused ? "恢复取词" : "暂停取词 1 小时", GlobalText.Paused),
             (0, "", false), (30, "打开页面", false), (31, "更多选项", false),
@@ -446,6 +447,7 @@ internal sealed partial class BallWindow
             case 21: App.Shell?.Open("pdf"); break;
             case 22: App.Shell?.Open("browser"); break;
             case 23: MiniLookup.Toggle(); break;
+            case 24: await App.Capture.Start(ask: true); break;
         }
     }
 

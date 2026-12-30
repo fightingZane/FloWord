@@ -30,7 +30,7 @@ internal sealed class ScreenTextPage : AppPage
         Ui.AutomationName(key, "修改快捷键：框选翻译");
         key.Click += (_, _) => App.Shell?.Open("settings", "hotkeys");
         var title = Ui.Text("圈一句，点词就懂", 23, Microsoft.UI.Text.FontWeights.SemiBold);
-        var hero = Ui.Stack(10, title, Ui.Body2("在任意窗口框住文字，点原文中的词就能查看用法。"), Ui.Wrap(6, start, key));
+        var hero = Ui.Stack(10, title, Ui.Body2("在任意窗口框住文字，点原文中的词就能查看用法。"), Ui.Wrap(6, start, key, AskCard.AskButton("框选提问", () => _ = App.Capture.Start(hideMain: true, ask: true), "框住文字直接提问，截图不上传")));
         root.Children.Add(Ui.FeatureCard(StudyScene.WithArt(hero, 254), 22));
         var clip = Ui.Button("翻译剪贴板", "\uE8C8", () => _ = ClipboardTools.Translate());
         var copy = Ui.Button("静默识别", "\uE8A4", () => _ = ClipboardTools.Recognize());

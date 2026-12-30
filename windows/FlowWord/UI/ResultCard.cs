@@ -33,6 +33,7 @@ internal sealed class ResultCard
     private CardLayout layout;
     private double scale = 1;
     private bool closed;
+    private readonly TextBlock cardTitle = Ui.Strong("框选翻译", 14);
     private int recognition;
     private readonly System.Diagnostics.Stopwatch actualTime = new();
     internal double TextReadyMs { get; private set; }
@@ -71,7 +72,7 @@ internal sealed class ResultCard
     }
 
     public static ResultCard Prepare(SoftwareBitmapSource image, byte[] pixels, int width, int height, CardLayout layout,
-        Win32.RECT monitor, double scale, DesktopLearningSource? origin)
+        Win32.RECT monitor, double scale, DesktopLearningSource? origin, bool ask = false)
     {
         var card = standby ?? new ResultCard();
         standby = null;
@@ -83,6 +84,9 @@ internal sealed class ResultCard
             card.pixelWidth = width; card.pixelHeight = height;
             card.layout = layout; card.scale = scale;
             card.view.Source = origin;
+            card.view.QuestionFirst = ask;
+            card.cardTitle.Text = ask ? "框选提问" : "框选翻译";
+            card.host.Title = "FloWord " + card.cardTitle.Text;
             card.view.SavePicture = () => AnkiExport.EncodePicture(pixels, width, height);
             card.sizing = true;
             Theme.Apply(card.root);
@@ -148,7 +152,7 @@ internal sealed class ResultCard
         Theme.Apply(root);
         root.Background = Ui.Res("SolidBackgroundFillColorBaseBrush");
         var figure = new Grid { Height = 44, Padding = new Thickness(14, 4, 8, 4) };
-        var brand = Ui.Row(8, Ui.Mark(20), Ui.Strong("框选翻译", 14));
+        var brand = Ui.Row(8, Ui.Mark(20), cardTitle);
         brand.VerticalAlignment = VerticalAlignment.Center;
         brand.HorizontalAlignment = HorizontalAlignment.Left;
         figure.Children.Add(brand);
@@ -475,6 +479,11 @@ internal sealed class ResultCard
             }
             TextReadyMs = actualTime.Elapsed.TotalMilliseconds;
             view.SetLayout(chosen, false, language: locale);
+            if (view.QuestionFirst)
+            {
+                view.OpenQuestion();
+                return true;
+            }
             if (view.Source is { } source) _ = source.Record(final);
             if ((chosen.Units.Count == 0 || chosen.Units.Any(unit => unit.Translatable)) &&
                 App.Settings.Flag("flowword.onlineTranslation.v1") &&
@@ -506,6 +515,7 @@ internal sealed class ResultCard
         if (MainWindow.NoActivateTest) AppWindow.Show(false);
         else { AppWindow.Show(true); host.Activate(); }
         shown = true;
+        if (view.QuestionFirst && !MainWindow.NoActivateTest) view.FocusQuestionInput();
         probe?.Mark("shown");
     }
 

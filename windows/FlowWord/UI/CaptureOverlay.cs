@@ -44,7 +44,7 @@ internal sealed class CaptureController
     }
 
     // Start 开始一次框选；hideMain 为真时先收起主窗口（从主窗口按钮触发时主窗口通常挡在前面）
-    public async Task Start(bool hideMain = false)
+    public async Task Start(bool hideMain = false, bool ask = false)
     {
         if (busy || overlay?.IsOpen == true) return;
         busy = true; var watch = Stopwatch.StartNew();
@@ -56,7 +56,7 @@ internal sealed class CaptureController
             var shot = ScreenCapture.CaptureMonitor(bounds, scale);
             var grabbed = watch.ElapsedMilliseconds;
             Ensure();
-            await overlay.Present(shot, App.Settings.Get("desktopCapture")?["confirm"]?.ToString() == "enter", DesktopLearningSource.FromWindow(Win32.GetForegroundWindow(), "capture"));
+            await overlay.Present(shot, App.Settings.Get("desktopCapture")?["confirm"]?.ToString() == "enter", DesktopLearningSource.FromWindow(Win32.GetForegroundWindow(), "capture"), ask);
             LastTiming = $"截屏 {grabbed} ms，显示框选层 {watch.ElapsedMilliseconds} ms";
         }
         catch (Exception error) { App.Shell?.Notice("框选失败：" + error.Message, true); }
@@ -158,7 +158,7 @@ internal sealed class CaptureOverlay : Window
     private ScreenShot? shot;
     private Rect? selection;
     private Point anchor; private Rect startRect; private string gesture = "";
-    private bool enterMode, flying;
+    private bool enterMode, flying, questionMode;
     private TaskCompletionSource<Win32.RECT?>? picking;
     private string? pickHint;
     private IntPtr hwnd;
@@ -212,8 +212,9 @@ internal sealed class CaptureOverlay : Window
     private double PixelY => (shot?.Height ?? ViewHeight) / ViewHeight;
 
     // Present 显示冻结画面 screenshot；enter 为真时松手后先调整，按 Enter 才识别
-    public async Task Present(ScreenShot screenshot, bool enter, DesktopLearningSource? origin = null)
+    public async Task Present(ScreenShot screenshot, bool enter, DesktopLearningSource? origin = null, bool ask = false)
     {
+        questionMode = ask;
         learningSource = origin;
         picking?.TrySetResult(null); picking = null; pickHint = null;
         await Show(screenshot, enter);
@@ -224,6 +225,7 @@ internal sealed class CaptureOverlay : Window
     {
         picking?.TrySetResult(null);
         var pending = new TaskCompletionSource<Win32.RECT?>();
+        questionMode = false;
         picking = pending; pickHint = hint;
         await Show(screenshot, false);
         return await pending.Task;
@@ -303,9 +305,17 @@ internal sealed class CaptureOverlay : Window
     {
         selection = null; gesture = ""; frame.Visibility = Visibility.Collapsed; sizeLabel.Visibility = Visibility.Collapsed; foreach (var handle in handles) handle.Visibility = Visibility.Collapsed;
         dim.Opacity = 1; loupeHost.Visibility = Visibility.Collapsed;
-        hudText.Text = pickHint ?? (enterMode ? "拖动框选英文 · 松手后可调整 · Enter 识别翻译 · 右键或 Esc 取消" : "拖动框选英文，松手即识别翻译 · 右键或 Esc 取消");
+        UpdateHint();
         hud.Visibility = Visibility.Visible;
         hud.UpdateLayout(); Layout(); Canvas.SetTop(hud, 14);
+    }
+
+    private void UpdateHint()
+    {
+        var action = questionMode ? "框选提问" : "框选翻译";
+        var switchTo = questionMode ? "翻译" : "问 AI";
+        var finish = enterMode ? "调整后按 Enter" : "松手完成";
+        hudText.Text = pickHint ?? $"{action} · {finish} · A 切换到{switchTo} · Esc 取消";
     }
 
     // Close 取消框选：隐藏窗口并丢掉截图
@@ -323,6 +333,15 @@ internal sealed class CaptureOverlay : Window
     {
         if (flying) return;
         if (args.Key == VirtualKey.Escape) { Close(); return; }
+        if (args.Key == VirtualKey.A && picking is null)
+        {
+            args.Handled = true;
+            if (args.KeyStatus.WasKeyDown) return;
+            questionMode = !questionMode;
+            UpdateHint();
+            hud.Visibility = Visibility.Visible;
+            return;
+        }
         if (args.Key == VirtualKey.Enter && selection is { } current) { _ = Finish(current); return; }
         var step = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) ? 10 : 1;
         if (selection is { } rect && args.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down)
@@ -370,7 +389,7 @@ internal sealed class CaptureOverlay : Window
         if (rect.Width < 8 || rect.Height < 8) { if (was == "draw") Reset(); return; }
         if (!enterMode && was == "draw") { _ = Finish(rect); return; }
         foreach (var handle in handles) handle.Visibility = Visibility.Visible; PlaceHandles(rect);
-        hudText.Text = "拖动选框移动 · 拖动圆点调整 · 方向键微调 · Enter 识别翻译 · 右键重选"; hud.Visibility = Visibility.Visible;
+        UpdateHint(); hud.Visibility = Visibility.Visible;
     }
 
     private void Select(Rect rect)
@@ -435,7 +454,7 @@ internal sealed class CaptureOverlay : Window
             crop = new SoftwareBitmapSource();
             await crop.SetBitmapAsync(bitmap);
             probe?.Mark("crop");
-            card = ResultCard.Prepare(crop, pixels, width, height, layout, screenshot.Bounds, scale, learningSource);
+            card = ResultCard.Prepare(crop, pixels, width, height, layout, screenshot.Bounds, scale, learningSource, questionMode);
             probe?.Mark("prepared");
             var flight = Task.CompletedTask;
             if (Motion.Enabled)

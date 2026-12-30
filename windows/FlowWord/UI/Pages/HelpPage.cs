@@ -24,20 +24,20 @@ internal sealed class HelpPage : AppPage
         root.Children.Add(Step("3", "框选翻译与原文问答", capture, ""));
         root.Children.Add(Step("4", "查词、收藏与复习", Ui.Body2("按 Ctrl + K 查词，点「加入单词本」收藏。复习时先读高亮词所在的原句，可换一句、句中填空、做语境选择或听写原句。空格揭晓，按 1–4 评分。按钮显示预计间隔，M 标记已掌握，Ctrl + Z 可撤销上条。缺少语境时点「补充例句」，一词多义时可单独改本句词义。回看错题、自由练习都不改复习计划。"), ""));
         root.Children.Add(Ui.Subtitle("按自己的习惯使用"));
-        root.Children.Add(Ui.Body2("首页点「换肤」可切换配色，设置里的「外观」可以导入自己的图片。快捷键支持 F1 等单键，也可以停用。"));
+        root.Children.Add(Ui.Body2("点「框选提问」直接框住一块文字。普通框选时按 A 可以切换，Esc 取消。松手后输入问题，或直接回车讲解。截图只在本机识别。"));
         root.Children.Add(Ui.Wrap(8, Ui.Button("选主题和背景", null, () => App.Shell?.Open("settings", "appearance")),
             Ui.Button("修改快捷键", null, () => App.Shell?.Open("settings", "hotkeys"))));
         root.Children.Add(Ui.Subtitle("翻译与阅读"));
         root.Children.Add(Ui.Body2("查词页可独立选择和交换语言。中文默认译成主学语言，外语默认译成中文。查词历史支持搜原文、译文和语言，点星标即可收藏。需要跨次保留时勾选「退出后保留在本机」。"));
         root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。电脑声音由本地 Whisper 识别，所选设备的播放声音均可能转写。展开「声音来源与本地模型」可选设备、看电平和导入模型。左侧选说话语言，右侧选译文。用箭头回看上一句，点「回到实时」跟上播放。停留后点词查义，点星收藏整句，再点亮星直接练。若要导出，请先勾选记录，并在关闭字幕前导出 TXT 或 SRT。常听错的词可以在「字幕纠错」中改正。"));
-        root.Children.Add(Ui.Body2("PDF 可选文收藏、开启点词或按住 Alt 点词。Ctrl + F 搜索，方向键翻页。勾选「记住本文件」可保留译文和页码。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
+        root.Children.Add(Ui.Body2("PDF 右上角的 Aa 可调字号、间距和原文对照。点「框选提问」在左侧拖出选区，或点右侧段落的星芒按钮提问。Alt + 点击可查词。Ctrl + F 搜索，方向键翻页。勾选「记住本文件」可保留译文和页码。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
         root.Children.Add(Ui.Subtitle("翻译服务"));
-        root.Children.Add(Ui.Body2("点词解析优先显示本地释义。已开启联网翻译并配置模型时，只发送所点词和所在句。可在「功能选项 → AI 讲解」关闭点词自动解析。"));
+        root.Children.Add(Ui.Body2("划词后点「讲解」默认直接发送第一个常用问题。按住 Shift 点击可先选问题，也可以去设置里的 AI 讲解关闭直达。点词解析优先显示本地释义。已开启联网翻译并配置模型时，只发送所点词和所在句。可在「功能选项 → AI 讲解」关闭点词自动解析。"));
         root.Children.Add(Ui.Body2("联网翻译默认关闭，关闭时查词、识别、单词本和复习都能用。要翻译整句和标出重点表达，到「设置 → 翻译服务」开启联网翻译并填一个模型（DeepSeek、OpenAI 等），或用免费的 MyMemory 参考机译。"));
         root.Children.Add(Ui.Button("去配置翻译服务", "", () => App.Shell?.Open("settings", "model"), accent: true));
         root.Children.Add(Ui.Subtitle("快捷键"));
         root.Children.Add(Ui.Body2("Ctrl + K 开始查词，Alt + ← 和 Alt + → 来回看本次查询。\n重听键默认 Ctrl + R，加 Shift 慢放。若全局快捷键已占用，以听写框上方的提示为准。\n想练特定词句时，在单词本筛选后点「练习本页」，也可以按住 Ctrl 或 Shift 多选，再点「练习所选」。"));
-        foreach (var (action, label) in new[] { ("capture", "框选屏幕翻译"), ("toggle-playback", "暂停 / 继续正在播放的视频"), ("repeat-sentence", "往回几秒重听这一句"), ("translate-clipboard", "翻译剪贴板"), ("silent-ocr", "静默识别并复制"), ("mini-lookup", "迷你查词") })
+        foreach (var (action, label) in new[] { ("capture", "框选屏幕翻译"), ("toggle-playback", "暂停 / 继续正在播放的视频"), ("repeat-sentence", "往回几秒重听这一句"), ("translate-clipboard", "翻译剪贴板"), ("silent-ocr", "静默识别并复制"), ("mini-lookup", "迷你查词"), ("capture-ask", "框选提问") })
             root.Children.Add(Ui.SettingRow("", label, "全局有效，可在设置里改", Ui.HotkeyBadge(action)));
         root.Children.Add(Ui.Subtitle("小技巧"));
         root.Children.Add(Ui.Body2("· 悬浮球可以拖到任何位置，松手会吸到屏幕边；右键菜单里可以锁定位置、开关划词与悬浮查词。\n· 点悬浮球不会抢走播放器的焦点，全屏看视频时也能用。\n· 关闭主窗口只是收到托盘，从托盘图标右键「退出」才会完全关闭。\n· 截图、视频画面、PDF 都只在本机识别，只有识别出的文字会在联网翻译开启后发给你配置的翻译服务。"));

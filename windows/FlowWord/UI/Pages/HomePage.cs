@@ -31,6 +31,7 @@ internal sealed class HomePage : AppPage
         field = new LookupInput("首页查词输入", Submit);
         var searchHeader = Ui.WithAction(Ui.Subtitle("查词与翻译"), Ui.KeyBadge("Ctrl+K"));
         var capture = Ui.Button("开始框选", "\uE7A8", () => _ = App.Capture.Start(hideMain: true), tooltip: "开始框选屏幕翻译");
+        var question = AskCard.AskButton("框选提问", () => _ = App.Capture.Start(hideMain: true, ask: true), "框住文字直接提问，截图不上传");
         var clipboard = Ui.Button("翻译剪贴板", "\uE8C8", () => _ = ClipboardTools.Translate());
         var more = Ui.Button("更多", "\uE712");
         var tools = new MenuFlyout();
@@ -45,7 +46,7 @@ internal sealed class HomePage : AppPage
         Entry("学习浏览器", "browser");
         Entry("取词设置", "screen");
         more.Flyout = tools;
-        var actions = Ui.Wrap(8, Ui.Row(6, capture, Ui.HotkeyBadge("capture")), clipboard, more);
+        var actions = Ui.Wrap(8, Ui.Row(6, capture, Ui.HotkeyBadge("capture")), question, clipboard, more);
         var hero = Ui.FeatureCard(StudyScene.WithArt(Ui.Stack(14, searchHeader, field.Root, actions), 215));
 
         startReview = Ui.Button("开始复习", "\uE768", () =>

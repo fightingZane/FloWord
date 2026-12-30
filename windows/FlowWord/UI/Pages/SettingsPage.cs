@@ -79,6 +79,7 @@ internal sealed partial class SettingsPage : AppPage
             ("toggle-playback", "暂停 / 继续视频", "控制系统里正在播放的视频（任何播放器、网页）"),
             ("repeat-sentence", "重听这一句", "从句首重播这一句；画面识别兜底时的回退秒数在「功能选项 → 视频字幕」里改"),
             ("translate-clipboard", "翻译剪贴板", "翻译剪贴板里的英文；图片先在本机识别"),
+            ("capture-ask", "框选提问", "松手后直接输入问题，按回车才发送。普通框选时也可按 A 切换"),
             ("mini-lookup", "迷你查词", "在其他应用上方快速查词，Esc 收起。可设置 Ctrl + Alt + K"),
             ("silent-ocr", "静默识别", "框选后只复制识别文字"),
         })
