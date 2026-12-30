@@ -31,6 +31,7 @@
     "native:test:recovery": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-popups.ps1 -Recovery",
     "native:test:library": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-library.ps1",
     "native:test:motion": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-capture-motion.ps1",
+    "native:test:interactions": "dotnet run --project windows/tests/InteractionChecks/InteractionChecks.csproj -c Release",
     "native:test:study": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-study.ps1",
     "native:test:practice": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-practice.ps1",
     "native:test:shortcuts": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-shortcuts.ps1",
