@@ -108,7 +108,8 @@ internal sealed partial class LookupPage : AppPage
     private readonly DirectionPicker direction = new("native.lookupDirection", "查词");
     private CancellationTokenSource? translating;
     private string translated = "";
-    private bool submitted;
+    private Query? activeQuery;
+    private readonly TextBlock modeHint = Ui.Caption("");
     private int version;
     private SentenceView? sentence;
     internal sealed record LocalSentence(string Text);
@@ -120,7 +121,7 @@ internal sealed partial class LookupPage : AppPage
         {
             position = -1;
             unsent = null;
-            submitted = false;
+            activeQuery = null;
             direction.Preview(field.Text);
             UpdateArrows();
             if (results.Children.Count > 0) ClearResults();
@@ -132,10 +133,12 @@ internal sealed partial class LookupPage : AppPage
         {
             var text = swap && translated.Length > 0 ? translated : field.Text.Trim();
             direction.Preview(text);
-            if (submitted && text.Length > 0) Run(text);
+            if (activeQuery is not null && text.Length > 0) Run(text);
         };
         mode.Items.Add("智能判断"); mode.Items.Add("查词"); mode.Items.Add("翻译整句"); mode.SelectedIndex = 0;
         Ui.AutomationName(mode, "查询模式");
+        modeHint.Visibility = Visibility.Collapsed;
+        mode.SelectionChanged += (_, _) => RefreshMode();
         history = Ui.Button("查词历史", "\uE81C", ShowHistory);
         LoadHistory();
         older = BrowseButton("\uE72B", "上一条查询", VirtualKey.Left, 1);
@@ -155,7 +158,7 @@ internal sealed partial class LookupPage : AppPage
             Grid.SetRow(tools, narrow ? 1 : 0);
             title.RowSpacing = narrow ? 8 : 0;
         };
-        scroll = Ui.PageScroll(Ui.Stack(14, title, direction.Root, field.Root, historyHost, results), 820);
+        scroll = Ui.PageScroll(Ui.Stack(14, title, direction.Root, field.Root, modeHint, historyHost, results), 820);
         Content = scroll;
         EmptyState();
     }
@@ -176,6 +179,43 @@ internal sealed partial class LookupPage : AppPage
         newer.IsEnabled = position > 0 || position == 0 && unsent is not null;
     }
 
+    private void RestoreMode(int index)
+    {
+        activeQuery = null;
+        mode.SelectedIndex = index;
+    }
+
+    private static string ViewFor(Query entry, int index)
+    {
+        var pair = entry.Pair;
+        var manual = entry.Direction.Source != TextDirection.Auto || entry.Direction.Target != TextDirection.Auto;
+        var canLearn = !pair.ChineseSource && pair.ChineseTarget && LearningLanguages.Enabled.Contains(pair.Source) &&
+            (LearningLanguages.Forced is null || LearningLanguages.Forced == pair.Source);
+        return LookupMode.Resolve(index, entry.Text, canLearn, manual);
+    }
+
+    private void RefreshMode()
+    {
+        var index = mode.SelectedIndex;
+        if (activeQuery is not { } entry || !LookupMode.CanRefresh(entry.Text, field.Text, index)) return;
+        if (entry.Mode == index) { modeHint.Visibility = Visibility.Collapsed; return; }
+        var view = ViewFor(entry, index);
+        if (view != entry.View)
+        {
+            // Run 会先取消上一张卡的请求，迟到的结果由版本检查挡住。
+            Run(entry.Text);
+            return;
+        }
+        // 智能判断和手选模式可能本来就指向同一张卡，此时复用内容，不重复计费。
+        modeHint.Text = view switch
+        {
+            "term" => "当前结果已按词语查询",
+            "sentence" => "当前结果已按整句处理",
+            _ => "当前语言组合按互译处理",
+        };
+        modeHint.Visibility = Visibility.Visible;
+    }
+
     // 历史菜单和方向键共用一个游标，切换时不把未提交的输入写进查询记录。
     private void BrowseTo(int next)
     {
@@ -184,10 +224,9 @@ internal sealed partial class LookupPage : AppPage
             if (unsent is not { } draft) return;
             position = -1;
             unsent = null;
-            mode.SelectedIndex = draft.Mode;
+            RestoreMode(draft.Mode);
             direction.Set(draft.Direction);
             direction.Preview(draft.Text);
-            submitted = false;
             ClearResults();
             field.RestoreDraft(draft.Text);
             UpdateArrows();
@@ -197,7 +236,7 @@ internal sealed partial class LookupPage : AppPage
         if (position < 0) unsent = new Query(field.Text, mode.SelectedIndex, direction.Value);
         position = next;
         var item = recent[position];
-        mode.SelectedIndex = item.Mode;
+        RestoreMode(item.Mode);
         direction.Set(item.Direction.Resolve(item.Text) == item.Pair ? item.Direction : item.Pair);
         Run(item.Text, remember: false, restored: item);
         UpdateArrows();
@@ -211,12 +250,12 @@ internal sealed partial class LookupPage : AppPage
     {
         if (parameter is LocalSentence local)
         {
-            mode.SelectedIndex = 2;
+            RestoreMode(LookupMode.Sentence);
             Run(local.Text, false);
         }
         else if (parameter is string text && !string.IsNullOrWhiteSpace(text))
         {
-            mode.SelectedIndex = 0;
+            RestoreMode(LookupMode.Smart);
             Run(Regex.Replace(text, @"\s+", " ").Trim());
         }
         else DispatcherQueue.TryEnqueue(FocusInput);
@@ -234,6 +273,7 @@ internal sealed partial class LookupPage : AppPage
     private void ClearResults()
     {
         version++;
+        modeHint.Visibility = Visibility.Collapsed;
         translating?.Cancel();
         translating = null;
         translated = "";
@@ -249,7 +289,7 @@ internal sealed partial class LookupPage : AppPage
         ClearResults();
         field.SetText(text);
         direction.Preview(text);
-        submitted = translate && text.Length <= 2000;
+        activeQuery = null;
         var current = version;
         if (text.Length > 2000)
         {
@@ -258,28 +298,21 @@ internal sealed partial class LookupPage : AppPage
         }
         var entry = restored ?? new Query(text, mode.SelectedIndex, direction.Value);
         var pair = entry.Pair;
+        if (entry.View.Length == 0) entry.View = translate ? ViewFor(entry, mode.SelectedIndex) : "sentence";
+        if (translate) activeQuery = entry;
         if (remember)
         {
             unsent = null;
             if (translate && recordQueries) Remember(entry);
             else { position = -1; UpdateArrows(); }
         }
-        // 明确译向或中文输入进入互译，不再把“你好”交给英文例句接口。
-        var manual = entry.Direction.Source != TextDirection.Auto || entry.Direction.Target != TextDirection.Auto;
-        var canLearn = !pair.ChineseSource && LearningLanguages.Enabled.Contains(pair.Source) &&
-            (LearningLanguages.Forced is null || LearningLanguages.Forced == pair.Source);
-        if (translate && (entry.View == "translation" || (entry.View == "" &&
-            (pair.ChineseSource || !pair.ChineseTarget || !canLearn || (mode.SelectedIndex != 1 && manual)))))
+        if (entry.View == "translation")
         {
-            entry.View = "translation";
             _ = RenderTranslation(entry, pair, current, restored is not null);
             return;
         }
-        var isSentence = mode.SelectedIndex == 2 || (mode.SelectedIndex != 1 &&
-            (text.Split(' ').Length > 4 || Regex.IsMatch(text, "[.!?。！？][\"'”’)]?$")));
-        if (entry.View == "sentence" || (entry.View == "" && isSentence))
+        if (entry.View == "sentence")
         {
-            entry.View = "sentence";
             // 共用划词卡的取消、离线和重试逻辑，保存时只读成功译文，绝不从提示文字回填词本
             sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, FontSize = 21, Caption = "点击原文中的单词查义" };
             results.Children.Add(Ui.Card(Ui.Stack(18, sentence.Body, sentence.Footer), 22));
@@ -293,7 +326,6 @@ internal sealed partial class LookupPage : AppPage
         }
         else
         {
-            entry.View = "term";
             if (WordInSentence.Split(text, Core.LearningLanguages.Forced ?? Core.LearningLanguages.Primary).Count > 1)
             {
                 sentence = new SentenceView { Tag = "查词与翻译", LookupSentence = true, PhraseHeading = true };
