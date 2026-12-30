@@ -20,7 +20,7 @@ internal static class AskSettings
             Ui.SettingRow("", "点词自动解析本句", "联网翻译开启且已配置模型时，点击单词会发送该词和所在句，可能消耗额度。关闭后可手动解析。", word),
             PresetEditor(),
             Ui.SettingRow("", "回答长度", "越长越详细，也更慢、更费额度；只影响之后的提问", length),
-            Ui.SettingRow("", "点「讲解」后直接问第一个问题", "关闭时先显示常用问题让你挑（默认）；打开后少点一次", direct),
+            Ui.SettingRow("", "点「讲解」后直接问第一个问题", "点击讲解即发送词语和可用原句。按住 Shift 点击只打开提问框，也可在此关闭直达。", direct),
             Ui.SettingRow("", "词典没收录的术语也提示", "鼠标停在 RLHF、PyTorch、Kubernetes 这类词典里没有的词上时，显示「问 AI」小卡", hint),
         ];
     }
@@ -29,7 +29,7 @@ internal static class AskSettings
     public static UIElement PageRow()
     {
         var open = Ui.Button("常用问题与选项", null, () => App.Shell?.Open("settings", "explain"));
-        return Ui.SettingRow("", "AI 讲解", "划选短词组点「✦ 讲解」，或停在词典没收录的术语上「问 AI」；需要云端模型或本机 CLI", open);
+        return Ui.SettingRow("", "AI 讲解", "划选后点「✦ 讲解」直接获取解释，按住 Shift 再点可自行提问；需要云端模型或本机 CLI", open);
     }
 
     // PresetEditor 常用问题列表：每行是开关、名称（≤6 字）、问法（≤300 字）、上移、下移、删除

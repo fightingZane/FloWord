@@ -47,7 +47,8 @@ internal static class AskPresets
 
     public static List<Preset> Enabled => All.Where(preset => preset.On).ToList();
     public static string Length => Options["length"]?.ToString() is "standard" or "detailed" ? Options["length"]!.ToString() : "brief";
-    public static bool Direct => Options["direct"]?.GetValue<bool>() == true;
+    // 只影响明确点击“讲解”，不影响问 AI、划选、悬停或框选提问。
+    public static bool Direct => Options["direct"]?.GetValue<bool>() != false;
     public static bool AutoWord => Options["autoWordContext"]?.GetValue<bool>() != false;
     public static bool UnknownHint => Options["unknownHint"]?.GetValue<bool>() != false;
 

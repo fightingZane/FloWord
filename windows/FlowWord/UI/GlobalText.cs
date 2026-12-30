@@ -350,7 +350,7 @@ internal sealed class SelectionBar : FloatWindow
         translate = Ui.Button("翻译", "\uE8C1", Translate, accent: true, tooltip: "翻译选中的英文");
         save = Ui.Button("收藏", "\uE734", () => _ = Save(), tooltip: "把选中的英文加入单词本");
         var menu = Ui.IconButton("\uE712", "划词菜单", () => DispatcherQueue.TryEnqueue(() => GlobalText.ShowMenu(selection, at)), 14);
-        ask = AskCard.AskButton("讲解", Ask);
+        ask = AskCard.AskButton("讲解", Ask, "AI 讲解 · Shift + 点击自定义提问");
         var row = Ui.Row(6, Ui.Mark(22), translate, ask, save, menu); row.VerticalAlignment = VerticalAlignment.Center;
         root.Children.Add(row);
         Content = root;
@@ -372,10 +372,12 @@ internal sealed class SelectionBar : FloatWindow
         ToolTipService.SetToolTip(save, saveLabel);
         ToolTipService.SetToolTip(translate, hasEntry ? "打开划词卡，先看离线释义" : "打开划词翻译卡");
         ((StackPanel)save.Content).Children.OfType<TextBlock>().First().Text = "收藏";
-        var term = AskPresets.IsTerm(value.Text, value.Language, value.Context);   // 短词组才给「讲解」，整句整段仍用翻译与句子结构
-        ask.Visibility = term ? Visibility.Visible : Visibility.Collapsed;
+        var available = !string.IsNullOrWhiteSpace(value.Text);
+        ask.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(ask, AskPresets.Direct
+            ? "点一下发送选中文字和可用原句 · Shift + 点击自定义提问" : "选择常用问题或输入你的问题");
         var (_, work, scale) = Win32.MonitorAt(point);
-        int width = (int)((term ? 348 : 262) * scale), height = (int)(46 * scale);
+        int width = (int)((available ? 348 : 262) * scale), height = (int)(46 * scale);
         int x = Math.Clamp(point.X - width / 2, work.Left + 8, work.Right - width - 8), y = point.Y + (int)(16 * scale);
         if (y + height > work.Bottom - 8) y = point.Y - height - (int)(16 * scale);
         ShowAt(new RectInt32(x, y, width, height));
@@ -394,7 +396,11 @@ internal sealed class SelectionBar : FloatWindow
     public void Ask()
     {
         Hide();
-        AskCard.Open(selection.Text, AskCard.SentenceAround(selection.Context, selection.Text), new Win32.RECT { Left = at.X, Top = at.Y, Right = at.X + 1, Bottom = at.Y + 1 }, false, selection.Source, Language);
+        var direct = AskPresets.Direct && !Win32.KeyDown(Win32.VK_SHIFT);
+        if (AskPresets.IsTerm(selection.Text, selection.Language, selection.Context))
+            AskCard.Open(selection.Text, AskCard.SentenceAround(selection.Context, selection.Text),
+                new Win32.RECT { Left = at.X, Top = at.Y, Right = at.X + 1, Bottom = at.Y + 1 }, false, selection.Source, Language, direct);
+        else PassageQuestion.Open(selection.Text, at, "划词讲解", selection.Source, Language, direct);
     }
 
     private async Task Save()
@@ -498,7 +504,7 @@ internal sealed class WordPopup : FloatWindow
             Motion.Pop(add);
         };
         var more = Ui.Link("全部", () => { Hide(); App.Shell?.OpenLookup(word); });
-        var ask = AskCard.AskButton("讲解", () => { Hide(); AskCard.Open(word, "", box, language: "en"); });
+        var ask = AskCard.AskButton("讲解", () => { Hide(); AskCard.Open(word, "", box, language: "en", explain: !Win32.KeyDown(Win32.VK_SHIFT)); }, "AI 讲解 · Shift + 点击自定义提问");
         panel.Children.Add(Ui.Wrap(6, add, ask, more));
         Place(box);
         _ = AppendSaved();
@@ -527,7 +533,7 @@ internal sealed class WordPopup : FloatWindow
         panel.Children.Clear();
         panel.Children.Add(Ui.Row(8, Ui.Strong(word, font + 4), LearningViews.SpeakButton(word, "en")));
         panel.Children.Add(Ui.Text("词典里没有这个词，可能是专有名词、缩写或新词。", font - 1, null, Ui.Secondary));
-        var ask = AskCard.AskButton("问 AI", () => { Hide(); AskCard.Open(word, "", box, language: "en"); }, "用 AI 讲解：是什么、怎么用、区别…", accent: true);
+        var ask = AskCard.AskButton("讲解", () => { Hide(); AskCard.Open(word, "", box, language: "en", explain: !Win32.KeyDown(Win32.VK_SHIFT)); }, "AI 讲解 · Shift + 点击自定义提问", accent: true);
         panel.Children.Add(ask);
         Place(box);
     }

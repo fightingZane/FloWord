@@ -282,7 +282,7 @@ internal sealed partial class SentenceView : ICardContent
                 Ui.AutomationName(box, "识别文字");
                 box.TextChanged += (_, _) => draft = box.Text;
                 Body.Children.Add(box);
-                var apply = Ui.Button(online ? "更新并翻译" : "应用修改", "\uE73E", null, accent: true);
+                var apply = Ui.Button(QuestionFirst ? "更新并提问" : online ? "更新并翻译" : "应用修改", "\uE73E", null, accent: true);
                 apply.IsEnabled = !string.IsNullOrWhiteSpace(draft);
                 box.TextChanged += (_, _) => apply.IsEnabled = !string.IsNullOrWhiteSpace(draft);
                 apply.Click += async (_, _) =>
@@ -293,9 +293,10 @@ internal sealed partial class SentenceView : ICardContent
                     apply.IsEnabled = box.IsEnabled = false;
                     var layout = await OcrService.LayoutText(value);
                     if (!editing || version != textVersion) return;
-                    if (layout.Units.Count > 0) SetLayout(layout, online, Context, initialLanguage);
-                    else SetText(value, online, Context, initialLanguage);
+                    if (layout.Units.Count > 0) SetLayout(layout, online && !QuestionFirst, Context, initialLanguage);
+                    else SetText(value, online && !QuestionFirst, Context, initialLanguage);
                     ManuallyEdited = true;
+                    if (QuestionFirst) OpenQuestion();
                 };
                 Body.Children.Add(Ui.Wrap(8, apply, Ui.Button("取消", null, () => { editing = false; Render(); })));
                 box.DispatcherQueue.TryEnqueue(() => { if (box.IsLoaded) box.Focus(FocusState.Programmatic); });
@@ -674,7 +675,7 @@ internal sealed partial class SentenceView : ICardContent
             version != textVersion ? Task.FromResult(false) : focused is not null ? BookmarkWord(focused)
                 : Save(value, meaning, kind, "未分类", sentence, unitMeaning, language),
             () => active && version == textVersion && (focused is null || this.word == focused), compact: true,
-            ask: value => { wordFlyout?.Hide(); AskCard.OpenFrom(Body, value, AskCard.SentenceAround(sentence ?? (Context.Length > 0 ? Context : text), value), Source, focused?.Hit.Language ?? Language); }, language: focused?.Hit.Language ?? Language);
+            ask: value => { wordFlyout?.Hide(); AskCard.OpenFrom(Body, value, AskCard.SentenceAround(sentence ?? (Context.Length > 0 ? Context : text), value), Source, focused?.Hit.Language ?? Language, explain: true); }, language: focused?.Hit.Language ?? Language);
         var flyout = new Flyout { Content = new ScrollViewer { Content = panel, Width = 320, MaxHeight = 420, HorizontalScrollMode = ScrollMode.Disabled } };
         flyout.Closed += (_, _) =>
         {

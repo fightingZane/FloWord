@@ -20,7 +20,7 @@ internal static class AskCard
     public static AskView? Current => cards.LastOrDefault(item => item.Card.IsOpen).View;
 
     // Open 在 anchor（物理像素）旁打开讲解卡：beside 为真时放在参照窗口左右（从卡片里打开时不挡住原卡），否则放在下方
-    public static void Open(string term, string context, Win32.RECT anchor, bool beside = false, DesktopLearningSource? source = null, string? language = null)
+    public static void Open(string term, string context, Win32.RECT anchor, bool beside = false, DesktopLearningSource? source = null, string? language = null, bool explain = false)
     {
         term = CleanTerm(term);
         if (term.Length == 0) return;
@@ -33,16 +33,23 @@ internal static class AskCard
         }
         slot.View.Open(term, context, source, language);
         slot.Card.Present(term, "AI 讲解", anchor, beside, CardWidth);
-        if (AskPresets.Direct && AskPresets.Enabled.FirstOrDefault() is { } first) _ = slot.View.AskPreset(first);
+        if (explain && AskPresets.Direct && AskPresets.Enabled.FirstOrDefault() is { } first)
+            _ = slot.View.AskPreset(first);
+        else if (!MainWindow.NoActivateTest)
+        {
+            slot.Card.Activate();
+            slot.Card.DispatcherQueue.TryEnqueue(() => { if (slot.Card.IsOpen) slot.View.FocusQuestion(); });
+        }
     }
 
     // OpenFrom 从 host 所在的卡片里打开：放在那张卡旁边；host 在主窗口里时放在鼠标下方
-    public static void OpenFrom(FrameworkElement host, string term, string context, DesktopLearningSource? source = null, string? language = null)
+    public static void OpenFrom(FrameworkElement host, string term, string context, DesktopLearningSource? source = null, string? language = null, bool explain = false)
     {
         Win32.GetCursorPos(out var cursor);
         var hwnd = WindowOf(host);
-        if (hwnd != IntPtr.Zero && hwnd != App.ShellHandle && Win32.GetWindowRect(hwnd, out var rect)) Open(term, context, rect, true, source, language);
-        else Open(term, context, new Win32.RECT { Left = cursor.X, Top = cursor.Y, Right = cursor.X + 1, Bottom = cursor.Y + 1 }, false, source, language);
+        explain = explain && !Win32.KeyDown(Win32.VK_SHIFT);
+        if (hwnd != IntPtr.Zero && hwnd != App.ShellHandle && Win32.GetWindowRect(hwnd, out var rect)) Open(term, context, rect, true, source, language, explain);
+        else Open(term, context, new Win32.RECT { Left = cursor.X, Top = cursor.Y, Right = cursor.X + 1, Bottom = cursor.Y + 1 }, false, source, language, explain);
     }
 
     // Inline 查词页内嵌的讲解区：选项、输入框和回答直接排在页面里，不弹窗
@@ -194,6 +201,7 @@ internal sealed class AskView : ICardContent
     private static readonly AskPresets.Preset[] ReadingPrompts =
     [
         new("meaning", "讲懂这句", "结合这段原文，用简明中文解释作者在说什么，说明容易误解的细节。", true),
+        new("terms", "解释术语", "解释选区里的技术术语、缩写、数字和单位。有参数时说明它们的用途与限制，不猜测原文没有给出的信息。", true),
         new("grammar", "拆解语法", "拆解原文的句子主干、修饰关系和最有用的一处语法。", true),
         new("phrases", "重点表达", "从原文里选出最值得学习的两个表达，分别说明这里的含义和常用搭配。", true),
         new("rewrite", "换个说法", "用原文语言把这段内容改写成自然、简单的说法，并说明差别。", true),
@@ -262,9 +270,11 @@ internal sealed class AskView : ICardContent
         Render();
     }
 
+    public Task ExplainPassage() => AskPreset(ReadingPrompts[0]);
+
     public Task AskPreset(AskPresets.Preset preset)
     {
-        var asked = turns.LastOrDefault(turn => turn.PresetId == preset.Id && turn.Status == "done");
+        var asked = turns.LastOrDefault(turn => turn.PresetId == preset.Id && turn.Status is "done" or "waiting" or "streaming");
         if (asked is not null) { BringIntoView(asked); Motion.Pop(asked.Host); return Task.CompletedTask; }
         return Ask(new Turn { Label = preset.Label, Question = AskPresets.Fill(preset.Prompt, term, context, language), PresetId = preset.Id });
     }
@@ -274,7 +284,12 @@ internal sealed class AskView : ICardContent
     private void Submit()
     {
         var text = input.Text.Trim();
-        if (text.Length == 0) { input.Focus(FocusState.Programmatic); return; }
+        if (text.Length == 0)
+        {
+            if (turns.Count == 0 && !Busy && Questions.FirstOrDefault() is { } first) _ = AskPreset(first);
+            else input.Focus(FocusState.Programmatic);
+            return;
+        }
         input.Text = "";
         _ = AskCustom(text);
     }
@@ -494,7 +509,8 @@ internal sealed class AskView : ICardContent
         send.Content = Ui.Icon(Busy ? "" : "", 14);
         ToolTipService.SetToolTip(send, Busy ? "停止生成" : "发送（回车）");
         Ui.AutomationName(send, Busy ? "停止生成" : "发送问题");
-        input.PlaceholderText = turns.Any(turn => turn.Status == "done") ? "继续追问，回车发送…" : passage ? "输入关于这段原文的问题，回车发送" : "问点别的，回车发送…";
+        input.PlaceholderText = turns.Count == 0 && Questions.FirstOrDefault() is { } first
+            ? $"输入问题，或直接回车「{first.Label}」" : "继续提问，回车发送…";
 
         save.Content = Ui.Row(6, Ui.Icon(saved ? "" : "", 14, saved ? Ui.Accent : null), Ui.Text(saved ? "已加入" : "加入单词本", 13, null, null, false));
         save.IsEnabled = !saved && term.Length > 0;

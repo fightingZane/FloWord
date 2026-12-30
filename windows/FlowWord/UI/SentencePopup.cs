@@ -132,7 +132,7 @@ internal sealed partial class SentenceView
         askButton.IsEnabled = status == "ready" && !editing && !changing && text.Length > 0;
         var label = askVisible ? "返回" : "问 AI";
         askButton.Content = Ui.Row(5, AskCard.Sparkle(14), Ui.Text(label, 13, FontWeights.SemiBold, Ui.Accent));
-        Ui.AutomationName(askButton, askVisible ? "返回译文" : "问 AI");
+        Ui.AutomationName(askButton, askVisible ? (QuestionFirst ? "查看原文" : "返回译文") : "问 AI");
         ToolTipService.SetToolTip(askButton, askVisible ? "收起问答，保留本句会话" : "带入这段原文，点问题或按回车才发送");
     }
 
@@ -229,6 +229,30 @@ internal sealed partial class SentenceView
         if (sourceMenu is not null) sourceMenu.Visibility = Visibility.Collapsed;
     }
 
+    internal bool QuestionFirst { get; set; }
+
+    internal void FocusQuestionInput()
+    {
+        if (MainWindow.NoActivateTest) return;
+        var current = textVersion;
+        Body.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Body.IsLoaded && !detached && askVisible && current == textVersion) question?.FocusQuestion();
+        });
+    }
+
+    // 仅进入输入状态。进入提问框不会发送翻译、识别图片或自动调用模型。
+    internal void OpenQuestion(bool explain = false)
+    {
+        if (!IsReady || detached || editing || changing) return;
+        CloseWord();
+        askVisible = true;
+        Render();
+        FocusTop?.Invoke();
+        if (explain && pageCount == 1 && question is not null) _ = question.ExplainPassage();
+        else FocusQuestionInput();
+    }
+
     private async Task ToggleQuestion()
     {
         if (!IsReady || changing || editing) return;
@@ -240,7 +264,7 @@ internal sealed partial class SentenceView
         askVisible = !askVisible;
         Render();
         FocusTop?.Invoke();
-        if (askVisible) Body.DispatcherQueue.TryEnqueue(() => question?.FocusQuestion());
+        if (askVisible) FocusQuestionInput();
     }
 
     // 保留完整原文。分段问答与选段收藏分别受服务和词本的单次长度限制。
