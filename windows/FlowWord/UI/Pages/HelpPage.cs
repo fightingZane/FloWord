@@ -20,24 +20,24 @@ internal sealed class HelpPage : AppPage
         Loaded += (_, _) => { CaptureText(); App.Hotkeys.Changed += OnHotkeyChanged; };
         Unloaded += (_, _) => App.Hotkeys.Changed -= OnHotkeyChanged;
         root.Children.Add(Step("1", "看视频：悬浮球当播放键兼字幕翻译", Ui.Body2("在任何播放器或网页（Edge、Chrome、B 站、YouTube、本地播放器）看带英文字幕的视频时，左键点一下悬浮球：播放中会暂停并弹出这一句字幕的原文、译文和重点表达；视频已暂停（无论谁停的）时点一下直接继续播放。停着时想先看译文，可在悬浮球右键菜单点「翻译这一句（保持暂停）」。"), ""));
-        root.Children.Add(Step("2", "划词翻译、悬浮查词", Ui.Body2("在任何程序里选中英文（拖选或双击），松手处出现「翻译」按钮，点一下展开划词卡。鼠标在英文单词上停一下，旁边显示音标和释义，可直接加入单词本。两项都能在悬浮球右键菜单里一键开关。"), ""));
+        root.Children.Add(Step("2", "划词翻译、悬浮查词", Ui.Body2("在任何程序里选中英文（拖选或双击），松手处出现「翻译」按钮，点一下展开划词卡。鼠标在英文单词上停一下，旁边显示音标和释义，可直接加入单词本。两项都能在悬浮球右键的「更多选项」中开关。"), ""));
         root.Children.Add(Step("3", "框选翻译与原文问答", capture, ""));
-        root.Children.Add(Step("4", "查词、收藏与复习", Ui.Body2("按 Ctrl + K 查词，点「加入单词本」收藏。复习时先读高亮词所在的原句，可换一句、句中填空、做语境选择或听写原句。空格揭晓，按 1–4 评分。缺少语境时点「补充例句」，一词多义时可单独改本句词义。回看错题、自由练习都不改复习计划。"), ""));
+        root.Children.Add(Step("4", "查词、收藏与复习", Ui.Body2("按 Ctrl + K 查词，点「加入单词本」收藏。复习时先读高亮词所在的原句，可换一句、句中填空、做语境选择或听写原句。空格揭晓，按 1–4 评分。按钮显示预计间隔，M 标记已掌握，Ctrl + Z 可撤销上条。缺少语境时点「补充例句」，一词多义时可单独改本句词义。回看错题、自由练习都不改复习计划。"), ""));
         root.Children.Add(Ui.Subtitle("按自己的习惯使用"));
         root.Children.Add(Ui.Body2("首页点「换肤」可切换配色，设置里的「外观」可以导入自己的图片。快捷键支持 F1 等单键，也可以停用。"));
         root.Children.Add(Ui.Wrap(8, Ui.Button("选主题和背景", null, () => App.Shell?.Open("settings", "appearance")),
             Ui.Button("修改快捷键", null, () => App.Shell?.Open("settings", "hotkeys"))));
         root.Children.Add(Ui.Subtitle("翻译与阅读"));
-        root.Children.Add(Ui.Body2("查词页可独立选择和交换语言。中文默认译成主学语言，外语默认译成中文。在查词历史里搜索原文或译文，需要跨次保留时勾选「退出后保留在本机」。"));
-        root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。电脑声音由本地 Whisper 识别，默认播放设备的所有声音均可能转写。左侧选说话语言，右侧选译文。用箭头回看上一句，点「回到实时」跟上播放。点星收藏当前句，再点亮起的星就能练这句。常听错的词可以在「字幕纠错」中改正。"));
-        root.Children.Add(Ui.Body2("在「PDF 阅读」点段落、翻本页或确认全文翻译。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
+        root.Children.Add(Ui.Body2("查词页可独立选择和交换语言。中文默认译成主学语言，外语默认译成中文。查词历史支持搜原文、译文和语言，点星标即可收藏。需要跨次保留时勾选「退出后保留在本机」。"));
+        root.Children.Add(Ui.Body2("在「视频字幕」选择电脑声音或字幕文件，再点「开始实时翻译」。按字幕文字拖动，移入显示语言和不透明度。电脑声音由本地 Whisper 识别，所选设备的播放声音均可能转写。展开「声音来源与本地模型」可选设备、看电平和导入模型。左侧选说话语言，右侧选译文。用箭头回看上一句，点「回到实时」跟上播放。停留后点词查义，点星收藏整句，再点亮星直接练。若要导出，请先勾选记录，并在关闭字幕前导出 TXT 或 SRT。常听错的词可以在「字幕纠错」中改正。"));
+        root.Children.Add(Ui.Body2("PDF 可选文收藏、开启点词或按住 Alt 点词。Ctrl + F 搜索，方向键翻页。勾选「记住本文件」可保留译文和页码。选择「另存译文 PDF」后指定文件夹，原文件不变。纯图片页需要先识别文字。"));
         root.Children.Add(Ui.Subtitle("翻译服务"));
         root.Children.Add(Ui.Body2("点词解析优先显示本地释义。已开启联网翻译并配置模型时，只发送所点词和所在句。可在「功能选项 → AI 讲解」关闭点词自动解析。"));
         root.Children.Add(Ui.Body2("联网翻译默认关闭，关闭时查词、识别、单词本和复习都能用。要翻译整句和标出重点表达，到「设置 → 翻译服务」开启联网翻译并填一个模型（DeepSeek、OpenAI 等），或用免费的 MyMemory 参考机译。"));
         root.Children.Add(Ui.Button("去配置翻译服务", "", () => App.Shell?.Open("settings", "model"), accent: true));
         root.Children.Add(Ui.Subtitle("快捷键"));
-        root.Children.Add(Ui.Body2("Ctrl + K 开始查词，Alt + ← 和 Alt + → 来回看本次查询。\n听写中按 Ctrl + R 重听，Ctrl + Shift + R 慢速重听。\n想练特定词句时，在单词本筛选后点「练习本页」，也可以按住 Ctrl 或 Shift 多选，再点「练习所选」。"));
-        foreach (var (action, label) in new[] { ("capture", "框选屏幕翻译"), ("toggle-playback", "暂停 / 继续正在播放的视频"), ("repeat-sentence", "往回几秒重听这一句"), ("translate-clipboard", "翻译剪贴板"), ("silent-ocr", "静默识别并复制") })
+        root.Children.Add(Ui.Body2("Ctrl + K 开始查词，Alt + ← 和 Alt + → 来回看本次查询。\n重听键默认 Ctrl + R，加 Shift 慢放。若全局快捷键已占用，以听写框上方的提示为准。\n想练特定词句时，在单词本筛选后点「练习本页」，也可以按住 Ctrl 或 Shift 多选，再点「练习所选」。"));
+        foreach (var (action, label) in new[] { ("capture", "框选屏幕翻译"), ("toggle-playback", "暂停 / 继续正在播放的视频"), ("repeat-sentence", "往回几秒重听这一句"), ("translate-clipboard", "翻译剪贴板"), ("silent-ocr", "静默识别并复制"), ("mini-lookup", "迷你查词") })
             root.Children.Add(Ui.SettingRow("", label, "全局有效，可在设置里改", Ui.HotkeyBadge(action)));
         root.Children.Add(Ui.Subtitle("小技巧"));
         root.Children.Add(Ui.Body2("· 悬浮球可以拖到任何位置，松手会吸到屏幕边；右键菜单里可以锁定位置、开关划词与悬浮查词。\n· 点悬浮球不会抢走播放器的焦点，全屏看视频时也能用。\n· 关闭主窗口只是收到托盘，从托盘图标右键「退出」才会完全关闭。\n· 截图、视频画面、PDF 都只在本机识别，只有识别出的文字会在联网翻译开启后发给你配置的翻译服务。"));

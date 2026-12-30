@@ -5,7 +5,7 @@ namespace FlowWord.Core;
 // HotkeyManager 管理系统级快捷键，与 Electron 版共用 desktopShortcuts 配置
 internal sealed class HotkeyManager
 {
-    public static readonly (string Action, string Fallback)[] Actions = [("capture", "Control+Q"), ("toggle-playback", "Control+Alt+F8"), ("repeat-sentence", "Control+Alt+F7"), ("translate-clipboard", "Control+Alt+F10"), ("silent-ocr", "Control+Alt+F11")];
+    public static readonly (string Action, string Fallback)[] Actions = [("capture", "Control+Q"), ("toggle-playback", "Control+Alt+F8"), ("repeat-sentence", "Control+Alt+F7"), ("translate-clipboard", "Control+Alt+F10"), ("silent-ocr", "Control+Alt+F11"), ("mini-lookup", "")];
     private readonly Dictionary<string, int> ids = new();
     private readonly SemaphoreSlim editing = new(1, 1);
     // 录制过程中按到已注册的快捷键，应反馈冲突而不是触发旧动作。
@@ -66,7 +66,7 @@ internal sealed class HotkeyManager
     public static string Name(string action) => action switch
     {
         "capture" => "框选屏幕翻译", "toggle-playback" => "暂停 / 继续视频", "repeat-sentence" => "重听这一句",
-        "translate-clipboard" => "翻译剪贴板", "silent-ocr" => "静默识别", _ => action,
+        "translate-clipboard" => "翻译剪贴板", "silent-ocr" => "静默识别", "mini-lookup" => "迷你查词", _ => action,
     };
 
     public Task<string> Change(string action, string shortcut, bool confirmed = false)
@@ -119,6 +119,7 @@ internal sealed class HotkeyManager
     // Run 执行快捷键：框选翻译；暂停 / 重听在学习浏览器处于前台时交给它，否则控制系统里正在播放的视频（任何播放器、网页）
     private static void Run(string action)
     {
+        if (action == "mini-lookup") { UI.MiniLookup.Toggle(); return; }
         if (action == "capture") { _ = App.Capture.Start(); return; }
         if (action == "translate-clipboard") { _ = UI.ClipboardTools.Translate(); return; }
         if (action == "silent-ocr") { _ = UI.ClipboardTools.Recognize(); return; }

@@ -113,19 +113,34 @@ internal sealed class HostWindow
     }
 
     // ShowMenu 弹出带勾选状态的菜单，选中后调用 chosen（编号 0 表示取消）；关闭后把焦点还给原来的程序
-    public void ShowMenu(IEnumerable<(int Id, string Text, bool Checked)> items, Action<int> chosen)
+    public void ShowMenu(IEnumerable<(int Id, string Text, bool Checked)> items, Action<int> chosen,
+        IReadOnlyDictionary<int, (int Id, string Text, bool Checked)[]>? sections = null)
     {
         var previous = Win32.GetForegroundWindow();
         if (previous == IntPtr.Zero || previous == Handle) previous = InputWatcher.LastExternal;
-        var choice = Popup(items);
+        var choice = Popup(items, sections);
         if (previous != IntPtr.Zero && Win32.GetForegroundWindow() == Handle) Win32.SetForegroundWindow(previous);
         chosen(choice);
     }
 
-    private int Popup(IEnumerable<(int Id, string Text, bool Checked)> items)
+    [DllImport("user32.dll", EntryPoint = "AppendMenuW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool AddSection(IntPtr menu, uint flags, IntPtr child, string title);
+
+    private int Popup(IEnumerable<(int Id, string Text, bool Checked)> items,
+        IReadOnlyDictionary<int, (int Id, string Text, bool Checked)[]>? sections = null)
     {
         var menu = Win32.CreatePopupMenu();
-        foreach (var (id, text, check) in items) Win32.AppendMenu(menu, id == 0 ? 0x800u : check ? 0x8u : 0u, (uint)id, id == 0 ? null : text);
+        foreach (var (id, text, check) in items)
+        {
+            if (sections is not null && sections.TryGetValue(id, out var children))
+            {
+                var child = Win32.CreatePopupMenu();
+                foreach (var (code, label, ticked) in children)
+                    Win32.AppendMenu(child, ticked ? 0x8u : 0u, (uint)code, label);
+                if (!AddSection(menu, 0x10, child, text)) Win32.DestroyMenu(child);
+            }
+            else Win32.AppendMenu(menu, id == 0 ? 0x800u : check ? 0x8u : 0u, (uint)id, id == 0 ? null : text);
+        }
         Win32.GetCursorPos(out var point);
         Win32.SetForegroundWindow(Handle);
         var chosen = Win32.TrackPopupMenuEx(menu, 0x100 | 0x20, point.X, point.Y, Handle, IntPtr.Zero);   // TPM_RETURNCMD | TPM_RIGHTBUTTON

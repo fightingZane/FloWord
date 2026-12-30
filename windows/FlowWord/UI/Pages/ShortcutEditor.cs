@@ -82,7 +82,7 @@ internal static class ShortcutEditor
                 Ui.AutomationName(button, "选择 " + key);
                 picks.Children.Add(button);
             }
-            var reset = Ui.Link("恢复默认　" + Hotkeys.Label(fallback), () => text.Text = Hotkeys.Label(fallback));
+            var reset = Ui.Link("恢复默认　" + Hotkeys.Label(fallback), () => text.Text = fallback.Length == 0 ? "" : Hotkeys.Label(fallback));
             Ui.AutomationName(reset, "恢复默认快捷键");
             var hint = Ui.Body2("");
             var dialog = new ContentDialog

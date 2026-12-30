@@ -10,7 +10,7 @@ namespace FlowWord.UI.Pages;
 // SettingsPage 设置：7 个分类（翻译服务、语言、快捷键、功能选项、外观、数据、更新），支持跨分类搜索。
 // 「功能选项」按功能页分小节（视频字幕、屏幕取词、学习浏览器、单词本），每节标题旁可一键打开功能页，
 // 同一开关通过 FeatureOptions 与功能页双向同步
-internal sealed class SettingsPage : AppPage
+internal sealed partial class SettingsPage : AppPage
 {
     private readonly StackPanel content = Ui.Stack(10);
     private readonly List<(string Key, string Label, StackPanel Panel, TextBlock Heading, SelectorBarItem Item)> categories = new();
@@ -50,17 +50,19 @@ internal sealed class SettingsPage : AppPage
         Category("translation", "翻译服务");
         Section("翻译服务", "联网翻译默认关闭。关闭时查词、截图识别、单词本和复习都能用。");
         Add(Ui.SettingRow("\uE774", "联网翻译", "开启后才会把要翻译的文字发给你选择的服务；截图与 PDF 文件本身不上传", FeatureOptions.BoundToggle("flowword.onlineTranslation.v1", () => App.Settings.Flag("flowword.onlineTranslation.v1"), async on => { await App.Settings.Set("flowword.onlineTranslation.v1", on); App.Engine.Broadcast(new JsonObject { ["storage"] = new JsonObject { ["flowword.onlineTranslation.v1"] = on } }, App.Settings); }, "联网翻译")));
-        foreach (var (value, label) in new[] { ("off", "不使用模型"), ("cloud", "云端模型（DeepSeek、OpenAI 等）"), ("mymemory", "MyMemory 参考机译（免费，不含重点表达）"), ("codex-cli", "本机 Codex CLI（使用已登录的 ChatGPT）") }) providerMode.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        foreach (var (value, label) in new[] { ("off", "不使用模型"), ("cloud", "模型 API（云端 / 本机）"), ("mymemory", "MyMemory 参考机译（免费，不含重点表达）"), ("codex-cli", "本机 Codex CLI（使用已登录的 ChatGPT）") }) providerMode.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         Ui.AutomationName(providerMode, "翻译服务");
         providerMode.SelectionChanged += (_, _) => UpdateProviderFields();
         foreach (var (value, label) in new[] { ("chat-completions", "Chat Completions"), ("responses", "Responses") }) protocol.Items.Add(new ComboBoxItem { Content = label, Tag = value });
         Ui.AutomationName(endpoint, "接口完整地址"); Ui.AutomationName(model, "模型名称"); Ui.AutomationName(apiKey, "API Key");
-        cloudFields = Ui.Stack(10, Ui.Row(8, Ui.Button("填入 DeepSeek 预设", null, () => _ = Preset("deepseek")), Ui.Button("填入 OpenAI 预设", null, () => _ = Preset("openai"))), endpoint, Ui.Row(12, model, protocol), apiKey, prefetch);
+        cloudFields = Ui.Stack(10, ProviderPresets(), endpoint, Ui.Wrap(12, model, protocol), apiKey, prefetch);
         model.MinWidth = 220;
         cliFields = Ui.Stack(10, Ui.Body2("需要本机已安装 Node.js 与官方 Codex CLI，并用 ChatGPT 账户登录。点下面的按钮会在后台启动桥接，令牌只保存在本机。"), Ui.Button("启动本机桥接", "\uE768", () => _ = StartBridge()), cliConnection);
         var actions = Ui.Row(8, Ui.Button("保存", "\uE74E", () => _ = SaveProvider(), accent: true), Ui.Button("测试连接", "\uE703", () => _ = TestProvider()), Ui.Button("清除密钥并关闭", "\uE74D", () => _ = ClearProvider()));
         modelSection = Ui.Card(Ui.Stack(12, Ui.Row(12, Ui.Strong("翻译服务"), providerMode), cloudFields, cliFields, actions, providerStatus), 16);
         Add(modelSection);
+        keywords[Add(UsagePanel())] = "请求统计 成功 失败率 耗时 缓存命中";
+        endpoint.TextChanged += (_, _) => UpdateLocalModel();
 
         // 2. 语言：学习语言范围、主学语言、识别方式与译文语言
         Category("language", "语言");
@@ -77,6 +79,7 @@ internal sealed class SettingsPage : AppPage
             ("toggle-playback", "暂停 / 继续视频", "控制系统里正在播放的视频（任何播放器、网页）"),
             ("repeat-sentence", "重听这一句", "从句首重播这一句；画面识别兜底时的回退秒数在「功能选项 → 视频字幕」里改"),
             ("translate-clipboard", "翻译剪贴板", "翻译剪贴板里的英文；图片先在本机识别"),
+            ("mini-lookup", "迷你查词", "在其他应用上方快速查词，Esc 收起。可设置 Ctrl + Alt + K"),
             ("silent-ocr", "静默识别", "框选后只复制识别文字"),
         })
             Add(Ui.SettingRow("\uE765", label, description, HotkeyEditor(action)));
@@ -115,6 +118,8 @@ internal sealed class SettingsPage : AppPage
         Section("数据", "所有收藏、复习记录和设置都只保存在本机。");
         Add(Ui.SettingRow("\uE8B7", "数据文件夹", AppPaths.DataDir, Ui.Button("打开", null, () => _ = Windows.System.Launcher.LaunchFolderPathAsync(AppPaths.DataDir))));
         Add(Ui.SettingRow("\uEDE1", "备份与恢复", "在单词本页导出或导入 JSON 备份（不含模型密钥）", Ui.Button("打开单词本", null, () => App.Shell?.Open("wordbook"))));
+
+        keywords[Add(BackupPanel())] = "定期备份 数据 提醒 滚动 快照";
 
         // 7. 更新
         Category("update", "更新");
@@ -435,6 +440,7 @@ internal sealed class SettingsPage : AppPage
         prefetch.IsOn = config["prefetch"]?.GetValue<bool>() == true;
         apiKey.Password = ""; apiKey.PlaceholderText = result["hasKey"]?.GetValue<bool>() == true ? "已保存，留空表示不修改" : "粘贴 API Key";
         UpdateProviderFields();
+        UpdateLocalModel();
     }
 
     private void UpdateProviderFields()
@@ -460,7 +466,7 @@ internal sealed class SettingsPage : AppPage
     {
         providerStatus.Text = "正在保存…";
         var request = new JsonObject { ["type"] = "DESKTOP_PROVIDER_SAVE", ["config"] = FormConfig() };
-        if (cliConnection.Text.Trim().Length > 0) request["cliConnection"] = cliConnection.Text.Trim();
+        if ((providerMode.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "codex-cli" && cliConnection.Text.Trim().Length > 0) request["cliConnection"] = cliConnection.Text.Trim();
         var result = await App.Engine.Send(request);
         if (result["ok"]?.GetValue<bool>() != true) { providerStatus.Text = result["error"]?.ToString() ?? "保存失败"; return; }
         var mode = (providerMode.SelectedItem as ComboBoxItem)?.Tag?.ToString();
@@ -473,7 +479,7 @@ internal sealed class SettingsPage : AppPage
     {
         providerStatus.Text = "正在测试连接…";
         var request = new JsonObject { ["type"] = "DESKTOP_PROVIDER_TEST", ["config"] = FormConfig() };
-        if (cliConnection.Text.Trim().Length > 0) request["cliConnection"] = cliConnection.Text.Trim();
+        if ((providerMode.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "codex-cli" && cliConnection.Text.Trim().Length > 0) request["cliConnection"] = cliConnection.Text.Trim();
         var result = await App.Engine.Send(request);
         providerStatus.Text = result["ok"]?.GetValue<bool>() == true ? result["message"]?.ToString() + "；还没保存，点「保存」才生效" : result["error"]?.ToString() ?? "连接失败";
     }

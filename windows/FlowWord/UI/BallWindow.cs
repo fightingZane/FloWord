@@ -8,7 +8,7 @@ namespace FlowWord.UI;
 // BallWindow 桌面悬浮球：原生逐像素透明分层窗口（UpdateLayeredWindow + 4×4 超采样抗锯齿），无任何方框、白边或锯齿。
 // 支持「磁吸微倾」光标悬停动效（跟随光标 3D 视差微倾 + 光斑追踪 + 弹性微放大，系统关闭动画时自动停用）。
 // 左键：暂停正在播放的视频并翻译这一句字幕，再点继续播放；右键：快捷菜单；拖动：移动，松手弹性吸边
-internal sealed class BallWindow
+internal sealed partial class BallWindow
 {
     private const int OrbSize = 54;
     private const int Pad = 11;   // 透明边距，同时容纳柔和投影、悬停放大与 ±3.5px 磁吸偏移而不裁切
@@ -105,9 +105,16 @@ internal sealed class BallWindow
 
         actionTimer = dispatcher.CreateTimer();
         actionTimer.Interval = TimeSpan.FromSeconds(2);
-        actionTimer.Tick += (_, _) => _ = RefreshAction();
+        actionTimer.Tick += (_, _) =>
+        {
+            UpdateAvoidance();
+            _ = RefreshAction();
+            if (Visible && DateTime.UtcNow >= nextBadge) _ = RefreshBadge();
+        };
+        App.Engine.Event += OnBookChanged;
+        _ = RefreshBadge();
         actionTimer.Start();
-        InputWatcher.Foreground += window => { if (Visible) { Win32.SetTopmost(hwnd); _ = RefreshAction(); } };
+        InputWatcher.Foreground += window => { if (disposed) return; UpdateAvoidance(); if (Visible && !avoiding) { Win32.SetTopmost(hwnd); _ = RefreshAction(); } };
         App.Capture.Closed += () => dispatcher.TryEnqueue(EndCapture);
     }
 
@@ -162,7 +169,8 @@ internal sealed class BallWindow
     public void ApplySettings()
     {
         if (disposed) return;
-        var visible = BallOptions["visible"]?.GetValue<bool>() != false;
+        avoiding = ShouldAvoid();
+        var visible = !avoiding && BallOptions["visible"]?.GetValue<bool>() != false;
         if (visible)
         {
             Render();
@@ -206,6 +214,7 @@ internal sealed class BallWindow
         snapTimer.Stop();
         hoverTimer.Stop();
         actionTimer.Stop();
+        App.Engine.Event -= OnBookChanged;
         hint?.Hide();
         if (hwnd != IntPtr.Zero) Win32.DestroyWindow(hwnd);
     }
@@ -384,25 +393,30 @@ internal sealed class BallWindow
     {
         var hover = GlobalText.HoverMode;
         var pausedVideo = !App.Subtitles.IsActive && clickAction == SubtitleController.ClickAction.Play;
+        var options = new List<(int, string, bool)>
+        {
+            (3, "划词翻译", GlobalText.SelectionOn), (4, "悬浮查词", hover != "off"),
+            (5, "框选字幕位置…", false), (14, "本地听写（仅原文）", LiveCaptionMode.ManualActive),
+            (10, "锁定位置", Locked), (12, "隐藏悬浮球", false), (11, "设置", false),
+        };
+        if (LiveCaptionMode.ManualActive) options.Insert(4, (15, "字幕条点击穿透", LiveCaptionMode.ClickThrough));
+        var sections = new Dictionary<int, (int, string, bool)[]>
+        {
+            [30] = [(23, "迷你查词", false), (6, "首页", false), (7, "查词与翻译", false), (8, "单词本", false),
+                (17, "视频字幕", false), (18, "屏幕取词", false), (21, "PDF 阅读", false), (22, "学习浏览器", false)],
+            [31] = options.ToArray(),
+        };
         var items = new List<(int, string, bool)>
         {
-            (1, App.Subtitles.IsActive || pausedVideo ? "继续播放" : "暂停并翻译这一句字幕", false),
-            (16, "重读本句", false),
-            (2, "框选翻译\t" + string.Join("+", Hotkeys.Display(App.Hotkeys.Shortcut("capture"))), false),
-            (0, "", false),
-            (3, "划词翻译（任何程序里选中英文）", GlobalText.SelectionOn),
-            (4, hover == "ctrl" ? "悬浮查词（按住 Ctrl）" : "悬浮查词（鼠标停在单词上）", hover != "off"),
+            (1, App.Subtitles.IsActive || pausedVideo ? "继续播放" : "暂停并翻译字幕", false),
+            (16, "重读本句", false), (0, "", false),
+            (2, "框选翻译\t" + Hotkeys.Label(App.Hotkeys.Shortcut("capture")), false),
+            (19, "翻译剪贴板", false), (9, dueCount > 0 ? $"复习  ·  {DueLabel} 条" : "复习", false),
             (13, GlobalText.Paused ? "恢复取词" : "暂停取词 1 小时", GlobalText.Paused),
-            (5, "框选字幕位置…", false),
-            (14, "本地听写（仅原文）", LiveCaptionMode.ManualActive),
-            (0, "", false),
-            (6, "打开 FloWord", false), (7, "查词与翻译", false), (8, "单词本", false), (9, "复习", false), (17, "视频字幕", false), (18, "屏幕取词", false),
-            (0, "", false),
-            (10, "锁定位置", Locked), (11, "设置", false), (12, "隐藏悬浮球", false),
+            (0, "", false), (30, "打开页面", false), (31, "更多选项", false),
         };
         if (pausedVideo) items.Insert(1, (20, "翻译这一句（保持暂停）", false));
-        if (LiveCaptionMode.ManualActive) items.Insert(items.FindIndex(item => item.Item1 == 14) + 1, (15, "字幕条点击穿透", LiveCaptionMode.ClickThrough));
-        App.Host.ShowMenu(items, choice => _ = OnMenu(choice));
+        App.Host.ShowMenu(items, choice => _ = OnMenu(choice), sections);
     }
 
     private async Task OnMenu(int choice)
@@ -429,6 +443,9 @@ internal sealed class BallWindow
             case 17: App.Shell?.Open("video"); break;
             case 18: App.Shell?.Open("screen"); break;
             case 19: await ClipboardTools.Translate(); break;
+            case 21: App.Shell?.Open("pdf"); break;
+            case 22: App.Shell?.Open("browser"); break;
+            case 23: MiniLookup.Toggle(); break;
         }
     }
 
@@ -613,6 +630,7 @@ internal sealed class BallWindow
             }
         }
 
+        if (dueCount > 0 && showBadge && State == "idle") PaintDue(pixels, w);
         var screenDc = Win32.GetDC(IntPtr.Zero);
         var memDc = Win32.CreateCompatibleDC(screenDc);
         var bmi = new Win32.BITMAPINFOHEADER { biSize = Marshal.SizeOf<Win32.BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32 };

@@ -113,6 +113,9 @@ internal static class FeatureOptions
         var rows = new List<UIElement>
         {
             Ui.SettingRow("\uE7C9", "显示悬浮球", "隐藏后仍可用托盘图标和快捷键", BallToggle("visible", true, "显示悬浮球")),
+            Ui.SettingRow("\uE8EE", "待复习角标", "显示到期词句数", BallToggle("showDue", true, "待复习角标")),
+            Ui.SettingRow("\uE740", "全屏时隐藏悬浮球", "退出全屏自动恢复", BallToggle("avoidFullscreen", false, "全屏时隐藏悬浮球")),
+            Ui.SettingRow("\uE768", "全屏播放器保留悬浮球", "仅在开启全屏隐藏后生效，适用于常见独立播放器", BallToggle("keepPlayers", true, "全屏播放器保留悬浮球")),
             Ui.SettingRow("\uE90D", "松手吸边", "拖动后自动吸到屏幕左右边缘", BallToggle("snap", true, "松手吸边")),
             Ui.SettingRow("\uE72E", "锁定位置", "防止误拖动", BallToggle("locked", false, "锁定位置")),
             Ui.SettingRow("\uE768", "视频已暂停时点悬浮球", "视频在播时暂停并翻译这一句；已暂停时按此处设定处理（右键菜单随时可翻译）", pausedAction),
