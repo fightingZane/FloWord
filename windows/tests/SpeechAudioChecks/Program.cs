@@ -101,6 +101,19 @@ for(int i=0;i<40;i++) history.Receive("line "+i, "", "", true);
 Check(history.Count==32 && history.Visible.Original=="Another" && history.CanGoForward, "回看不受历史淘汰影响，历史限制为 32 条");
 history.Clear();
 Check(history.Count==0 && !history.Held && history.Visible.Original=="", "关闭后内存历史清空");
+history.Receive("Same", "", "正在翻译", true, new("en", "zh-CN", false, 2));
+history.Toggle();
+history.Receive("Same", "相同", "", true, new("en", "zh-CN", false, 7));
+Check(history.Count == 2 && history.Visible.Origin.Seconds == 2 && history.Visible.Hint == "仅原文" &&
+    history.Visible.CopyText == "Same", "连续同文时间戳区分，已取消的译文不悬挂");
+history.Step(1);
+Check(history.Visible.Origin.Seconds == 7 && history.Visible.Translation == "相同", "回看选中行保留当时的原文和译文");
+history.Clear();
+history.Receive("Test", "", "听写中", false, new("en", "zh-CN", true));
+history.Toggle();
+history.Commit();
+Check(history.Visible.Final && history.Count == 1, "预览定稿字面相同也要更新回看状态");
+history.Clear();
 var words = new SpeechCorrections(null);
 Check(words.Apply("A test")=="A test" && !words.TryAdd("", "test") && !words.TryAdd("a","a"),"空词表不改原文，拒绝无效条目");
 words.TryAdd("son", "Sun");
@@ -132,4 +145,5 @@ Check(Dictation.Excerpt(longLine, Dictation.Compare(longLine, "When the rain sto
     "stopped we walked quickly across the", "慢听片段在连续漏词两侧保留语境");
 Check(Dictation.Excerpt("We made it.", Dictation.Compare("We made it.", "made it")) == "We made it", "首词漏写时切片不越界");
 Check(Dictation.Excerpt("We made it.", Dictation.Compare("We made it.", "We made it it")) == "", "多写时不造出错误的朗读片段");
+await CaptionChecks.Run(Check);
 Console.WriteLine($"PASS {checks} 个音频检查");

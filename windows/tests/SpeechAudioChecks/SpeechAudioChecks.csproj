@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../FlowWord/Core/Dictation.cs" Link="Dictation.cs" />
     <Compile Include="../../FlowWord/Core/SpeechCorrections.cs" Link="SpeechCorrections.cs" />
+    <Compile Include="../../FlowWord/Core/CaptionTranslator.cs" Link="CaptionTranslator.cs" />
     <Compile Include="../../FlowWord/Core/CaptionHistory.cs" Link="CaptionHistory.cs" />
     <Compile Include="../../FlowWord/Core/SpeechDraft.cs" Link="SpeechDraft.cs" />
     <Compile Include="../../FlowWord/Core/SpeechAudio.cs" Link="SpeechAudio.cs" />

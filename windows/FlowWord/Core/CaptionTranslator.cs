@@ -12,9 +12,13 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
         public readonly TextDirection Direction = direction;
         public readonly CancellationTokenSource Stop = new();
         public string? Result;
+        public bool Partial, Waiting;
     }
 
     private readonly Dictionary<string, Work> window = new(StringComparer.Ordinal);
+    // 回退播放复用同一会话中的成功结果。翻译方向是键的一部分，预览、错误和取消都不缓存。
+    private readonly Dictionary<(TextDirection Direction, string Text), string> recent = [];
+    private readonly Queue<(TextDirection Direction, string Text)> order = [];
     private Work? current;
     private bool stopped;
     public int Started { get; private set; }
@@ -30,7 +34,7 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
         return line.Length <= 1200 ? line : line[^1200..].TrimStart();
     }
 
-    public void Show(string raw, TextDirection direction, IEnumerable<string>? following = null, bool partial = false)
+    public void Show(string raw, TextDirection direction, IEnumerable<string>? following = null, bool partial = false, bool newCue = false)
     {
         if (stopped) return;
         var text = raw.Trim();
@@ -39,7 +43,12 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
         foreach (var (key, work) in window.ToArray())
             if (!keep.Contains(key) || work.Direction != direction.Resolve(key)) Remove(work);
 
-        if (text.Length == 0)
+        if (text.Length > 6000)
+        {
+            current = null;
+            display(text, "", "这一行太长，仅显示原文");
+        }
+        else if (text.Length == 0)
         {
             if (current is not null) display("", "", "等待下一句");
             current = null;
@@ -49,7 +58,18 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
             var primary = key == text;
             if (window.TryGetValue(key, out var existing))
             {
-                if (primary && current != existing)
+                if (primary && existing.Partial && !partial)
+                {
+                    existing.Partial = false;
+                    // 定稿已经确认了这句，结束预览等待。已经发出的请求仍然共用。
+                    if (existing.Waiting)
+                    {
+                        existing.Waiting = false;
+                        _ = Run(existing, false, false);
+                    }
+                    else Remember(existing);
+                }
+                if (primary && (current != existing || newCue))
                 {
                     current = existing;
                     Reused++;
@@ -57,8 +77,19 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
                 }
                 continue;
             }
-            var work = new Work(key, direction.Resolve(key));
+            var work = new Work(key, direction.Resolve(key)) { Partial = primary && partial };
             window[key] = work;
+            if (recent.TryGetValue((work.Direction, key), out var replay))
+            {
+                work.Result = replay;
+                if (primary)
+                {
+                    current = work;
+                    Reused++;
+                    display(key, replay, "");
+                }
+                continue;
+            }
             if (primary)
             {
                 current = work;
@@ -68,17 +99,33 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
         }
     }
 
+    private void Remember(Work work)
+    {
+        if (work.Partial || string.IsNullOrWhiteSpace(work.Result)) return;
+        var key = (work.Direction, work.Text);
+        if (!recent.TryAdd(key, work.Result)) return;
+        order.Enqueue(key);
+        if (order.Count > 32) recent.Remove(order.Dequeue());
+    }
+
     private async Task Run(Work work, bool prefetch, bool partial)
     {
         var token = work.Stop.Token;
         try
         {
-            if (partial) await Task.Delay(190, token);
+            if (partial)
+            {
+                work.Waiting = true;
+                await Task.Delay(190, token);
+                if (!work.Waiting) return;
+                work.Waiting = false;
+            }
             token.ThrowIfCancellationRequested();
             Started++;
             var result = await translate(work.Direction, work.Text, token, prefetch);
             if (token.IsCancellationRequested || stopped) return;
             work.Result = result;
+            Remember(work);
             if (current == work) display(work.Text, result, "");
         }
         catch (Exception error)
@@ -90,8 +137,14 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
                 await Run(work, false, false);
                 return;
             }
-            if (current == work) display(work.Text, "", error is OperationCanceledException ? "已取消" : error.Message);
-            else Remove(work);
+            // 出错的工作不能继续伪装成正在翻译。同文下一次出现时允许正常重试。
+            window.Remove(work.Text);
+            work.Stop.Dispose();
+            if (current == work)
+            {
+                current = null;
+                display(work.Text, "", error is OperationCanceledException ? "已取消" : error.Message);
+            }
         }
     }
 
@@ -106,6 +159,8 @@ internal sealed class CaptionTranslator(Func<TextDirection, string, Cancellation
     public void Reset()
     {
         current = null;
+        recent.Clear();
+        order.Clear();
         foreach (var work in window.Values.ToArray()) Remove(work);
     }
 
