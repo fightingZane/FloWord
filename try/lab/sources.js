@@ -142,8 +142,8 @@ function readView(){
  }
 }
 function paperImage(p){
- return `<img class="paperImg" src="lab/paper-${pageNum}.webp" alt="${esc(p.title)}  第 ${pageNum+1} 页">`+p.paras.map((par,j)=>
- `<div class="zone" data-zone="${j}" style="top:${par.top/6.57}%"></div>`+
+ return `<img class="paperImg" src="${p.art||'lab/paper-'+pageNum+'.webp'}" alt="${esc(p.title)}  第 ${pageNum+1} 页">`+p.paras.map((par,j)=>
+ `<div class="zone" data-zone="${j}" style="top:${par.top/6.57}%;${par.height?'height:'+par.height/6.57+'%':''}"></div>`+
  par.words.map(([txt,x,y,w],i)=>`<button class="hit" data-p="${j}" data-idx="${i}" data-act="paper-term" aria-label="${esc(txt)}" style="left:${x/5.52}%;top:${y/6.57}%;width:${w/5.52}%;height:4.3%"></button>`).join('')).join('')
 }
 function highlight(j){
@@ -163,6 +163,7 @@ function renderTranslation(){
  highlight(paraNo)
 }
 function paperEntry(n,j,i){
+ if(window.FloDesk&&FloPaper[n].art)return window.FloDesk.articleEntry(n,j,i);
  const p=FloPaper[n].paras[j],w=terms(p.en)[i];
  const ctx=(n===1&&j===0&&w==='can')?positionMeanings['orchard.0.2']:n===2&&j===1&&w==='light'?positionMeanings[i===3?'ridge.2.3':'ridge.3.2']:n===0&&j===0&&w==='clear'?positionMeanings['lake.0.4']:undefined;
  return entry({kind:'pdf',origin:'sample',word:w,en:p.en,zh:p.zh,pos:i,page:n,para:j,label:'Field Notes · 第 '+(n+1)+' 页',context:ctx})
@@ -171,7 +172,7 @@ function paperPick(j,i){
  paraNo=j;highlight(j);$$('.hit').forEach(b=>b.classList.toggle('selected',+b.dataset.p===j&&+b.dataset.idx===i));
  $('#definition').hidden=false;showTerm(paperEntry(pageNum,j,i));noteShown=false;renderTranslation();
  $('#translation').classList.add('condensed');
- if(innerWidth<841)$('#definition').scrollIntoView({block:'center'})
+ if(innerWidth<841&&!window.FloDesk)$('#definition').scrollIntoView({block:'center'})
 }
 async function loadLocalPage(rev){
  $('#translation').innerHTML='<p>正在提取文字…</p>';

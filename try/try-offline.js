@@ -1,11 +1,13 @@
 // Restricted to the /try/ learning page. Do not cache files opened by visitors or their text.
-const version='fw-lab-1231-f7';
+const version='fw-desk-1231-v1';
 const scope=self.registration.scope;
-const files=['./','assets/floword.svg','assets/lake.webp','assets/desk.webp','assets/summit.webp',
+const files=['./','assets/floword.svg','assets/lake.webp','assets/desk.webp','assets/summit.webp','assets/hills.webp',
  'glide.js','woodland.js','water.js','lab/lexicon.js?v=57806','lab/peach.webp','lab/tin.webp',
  'lab/lake.mp3','lab/orchard.mp3','lab/ridge.mp3','assets/word.mp3',
  'lab/paper-0.webp','lab/paper-1.webp','lab/paper-2.webp',
- ...['base.js','listen.js','sources.js','practice.js','guide.js','motion.js','lessons.js','scheduler.js','paper.js','look.css','mobile.css','panels.css'].map(n=>'lab/'+n+'?v=31f')];
+ ...['base.js','listen.js','sources.js','practice.js','motion.js','lessons.js','scheduler.js','paper.js','look.css','panels.css'].map(n=>'lab/'+n+'?v=desk01'),
+ ...['data.js','rooms.js','shell.js','native.js','tools.js','settings.js','focus.js','coach.js','shell.css','app.css','compact.css'].map(n=>'desktop/'+n+'?v=desk01'),
+ 'desktop/research-0.webp','desktop/research-1.webp','desktop/research-2.webp'];
 const urls=new Set(files.map(p=>new URL(p,scope).href));
 const extra=['lab/runtime/worker.min.js','lab/runtime/tesseract.min.js','lab/runtime/tesseract-core-lstm.wasm.js',
  'lab/runtime/eng.traineddata.gz','lab/runtime/pdf.min.mjs','lab/runtime/pdf.worker.min.mjs','lab/Field-Notes.pdf'];

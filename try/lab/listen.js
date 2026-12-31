@@ -116,6 +116,7 @@ function jump(n,autoplay=false,pos=null){
  if(autoplay)startAudio()
 }
 function focusDefinition(){
+ if(window.FloDesk)return window.FloDesk.focusTerm();
  if(innerWidth<=840&&walk<0&&!document.body.classList.contains('theatre')){
   const d=$('#definition');if(d&&d.getBoundingClientRect().top>innerHeight*.57)d.scrollIntoView({block:'center',behavior:reduced()?'instant':'smooth'})
  }

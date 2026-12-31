@@ -78,6 +78,7 @@ function bookItems(){
 const itemFor=btn=>book.find(b=>b.id===btn.dataset.id);
 function jumpToSource(b){
  if(!b)return;
+ if(window.FloDesk?.source(b))return;
  if(walk>=0)endGuide();
  if(b.origin==='clip'&&b.kind==='listen'){
   clip=b.clip;line=b.line;wordPos=b.pos;mode=0;go('listen');jump(line,true,wordPos)
