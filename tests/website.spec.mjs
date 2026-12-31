@@ -6,7 +6,7 @@ const site = process.env.FLOWORD_WEBSITE_DIR
   ? pathToFileURL(resolve(process.env.FLOWORD_WEBSITE_DIR, 'index.html')).href
   : new URL('../website/index.html', import.meta.url).href;
 
-test.use({ offline: true });
+test.use({ offline: true, headless: true, launchOptions: { args: ['--mute-audio'] } });
 
 test.beforeEach(async ({ page }) => {
   await page.goto(site);
@@ -41,15 +41,70 @@ test('点词、移开、换词与键盘操作不会挪动原句', async ({ page 
   expect(await word.boundingBox()).toEqual(original);
 });
 
-test('离线播放和预览使用包内资源', async ({ page }) => {
+test('七个词均可点读，切换词条会停止上一条朗读', async ({ page }) => {
+  // 页面初始化时会取得 speechSynthesis，重载时提前注入离线语音。
+  await page.addInitScript(() => {
+    window.spoken = [];
+    window.cancelled = 0;
+    const voices = Object.assign(new EventTarget(), {
+      getVoices: () => [{lang:'en-GB',localService:false},{lang:'en-US',localService:true}],
+      speak: job => window.spoken.push([job.text,job.lang]),
+      cancel: () => window.cancelled++,
+    });
+    Object.defineProperty(window, 'speechSynthesis', {value:voices});
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {value:class { constructor(text){this.text=text;} }});
+  });
+  await page.reload();
+  for (const word of await page.locator('#reading .phrase button').all()) {
+    const key = (await word.textContent()).toLowerCase();
+    await word.click();
+    await page.getByRole('button', {name:'听 '+key+' 的发音'}).click();
+    if (key==='journey') await expect.poll(()=>page.locator('#pronunciation').evaluate(a=>a.currentTime)).toBeGreaterThan(0);
+    else expect(await page.evaluate(()=>window.spoken.at(-1))).toEqual([key,'en-US']);
+  }
+  await page.locator('.translation').click();
+  expect(await page.evaluate(()=>window.cancelled)).toBe(6);
+});
+
+test('公开版下载与五个新版互动预览分开，保留历史截图和风景模式', async ({ page }, info) => {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
+  const download = await page.locator('.pill.primary').getAttribute('href');
+  expect(download).toContain('/v0.11.0/FloWord-0.11.0-win-x64.zip');
+  await expect(page.locator('#windows-steps a').first()).toHaveAttribute('href',download);
+  await expect(page.locator('#public-version')).toContainText('公开版 v0.11.0');
+  await page.screenshot({path:info.outputPath('homepage.png')});
   await page.locator('.play').click();
   await expect.poll(() => page.locator('#sentence').evaluate(audio => audio.currentTime)).toBeGreaterThan(0);
   await page.locator('#loop').click();
   await expect(page.locator('#sentence')).toHaveJSProperty('loop', true);
-  await page.locator('[data-open="preview"]').click();
+  await page.getByRole('button',{name:'体验未发布功能'}).click();
   await expect(page.locator('#sentence')).toHaveJSProperty('paused', true);
+  const sample = page.locator('#preview');
+  await expect(sample.locator('#preview-demos .release-note')).toContainText('v0.11.0');
+  await page.locator('#movie-size').fill('28');
+  await expect(page.locator('.movie-line')).toHaveCSS('font-size','28px');
+  await sample.screenshot({path:info.outputPath('captions.png')});
+  await page.locator('#movie-mode').click();
+  await expect(page.locator('.movie-line')).toHaveAttribute('data-cinema','false');
+  await page.locator('[data-demo="document"]').click();
+  await page.locator('.fragment').first().click();
+  await expect(page.locator('#translated-count')).toContainText('1 / 2');
+  await page.locator('#ask-example').click();
+  await expect(page.locator('#ask-answer')).toContainText('最后一段');
+  await sample.screenshot({path:info.outputPath('pdf.png')});
+  await page.locator('[data-demo="dictionary"]').click();
+  await page.locator('.word-picks button').last().click();
+  await expect(page.locator('.library mark')).toHaveText('step');
+  await sample.screenshot({path:info.outputPath('dictionary.png')});
+  await page.locator('[data-demo="recall"]').click();
+  await page.locator('.study-answers button').nth(1).click();
+  await expect(page.locator('.study [role=status]')).toContainText('答对');
+  await page.locator('[data-demo="guide"]').click();
+  await page.locator('.guide-choices button').nth(2).click();
+  await expect(page.locator('.guide [role=status]')).toContainText('Ollama');
+  await sample.screenshot({path:info.outputPath('guide.png')});
+  await page.locator('#preview-mode').click();
   for (const key of ['home', 'live', 'pdf', 'review', 'words']) {
     await page.locator('[data-shot="' + key + '"]').click();
     await page.locator('.shot img').evaluate(img => img.decode());
@@ -70,7 +125,7 @@ test('离线播放和预览使用包内资源', async ({ page }) => {
 test.describe('触屏', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' });
 
-  test('点空白收起，填空可纠错和返回，安装说明可切换', async ({ page }) => {
+  test('点空白收起，填空可纠错和返回，安装说明可切换', async ({ page }, info) => {
     await page.locator('.key-word').tap();
     await expect(page.locator('#word-tip')).toBeVisible();
     await page.locator('.translation').tap();
@@ -87,9 +142,16 @@ test.describe('触屏', () => {
     await page.locator('[data-platform="windows"]').tap();
     await expect(page.locator('#windows-steps')).toBeVisible();
     await page.locator('#install .close').tap();
+    await page.locator('nav [data-open="preview"]').tap();
+    await page.locator('[data-demo="recall"]').tap();
+    await page.screenshot({path:info.outputPath('mobile.png')});
     for (const width of [320, 390, 768]) {
       await page.setViewportSize({ width, height: 800 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const tab of await page.locator('[data-demo]').all()) {
+        await tab.tap();
+        expect(await page.locator('#preview').evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
+      }
     }
   });
 });

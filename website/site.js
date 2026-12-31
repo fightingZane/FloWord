@@ -9,9 +9,23 @@ const setLabel = (button, label) => {
 };
 const sentence = one("#sentence");
 const pronunciation = one("#pronunciation");
+const hear = one("#hear-word");
+const speech = window.speechSynthesis;
+let speechJob, voiceTimer, waitForVoices;
+function stopWord() {
+  pronunciation.pause();
+  clearTimeout(voiceTimer);
+  if (waitForVoices) speech?.removeEventListener("voiceschanged", waitForVoices);
+  waitForVoices = undefined;
+  if (speechJob) {
+    speechJob = undefined;
+    speech.cancel();
+  }
+  hear.classList.remove("speaking");
+}
 function silence() {
   sentence.pause();
-  pronunciation.pause();
+  stopWord();
 }
 
 const notice = one(".notice");
@@ -34,9 +48,11 @@ const meanings = {
   step: ["一步", "名词", "这里既指脚步，也指开始行动的第一步。"],
 };
 const tip = one("#word-tip");
+const sounds = { every:"ˈevri", journey:"ˈdʒɝːni", begins:"bɪˈɡɪnz", with:"wɪð", a:"ə", single:"ˈsɪŋɡəl", step:"step" };
 const words = all("#reading .phrase button");
 let activeWord, leaveTimer;
 function hideTip() {
+  stopWord();
   clearTimeout(leaveTimer);
   if (activeWord) activeWord.setAttribute("aria-expanded", "false");
   tip.hidden = true;
@@ -63,10 +79,11 @@ function showWord(word) {
   const key = word.textContent.toLowerCase();
   const [gloss, kind, usage] = meanings[key];
   one("strong", tip).textContent = word.textContent;
-  one(".sound-mark", tip).textContent = kind;
-  one(".gloss", tip).textContent = gloss;
+  one(".sound-mark", tip).textContent = "/" + sounds[key] + "/";
+  one(".gloss", tip).textContent = kind + " · " + gloss;
   one(".usage", tip).textContent = usage;
-  one("#hear-word").hidden = key !== "journey";
+  one(".voice-error", tip).hidden = true;
+  setLabel(hear, "听 " + key + " 的发音");
   tip.hidden = false;
   word.setAttribute("aria-expanded", "true");
   placeTip();
@@ -80,6 +97,12 @@ for (const word of words) {
   word.setAttribute("aria-controls", tip.id);
   word.setAttribute("aria-expanded", "false");
   word.addEventListener("click", () => showWord(word));
+  word.addEventListener("keydown", event => {
+    if (word === activeWord && event.key === "Tab" && !event.shiftKey) {
+      event.preventDefault();
+      hear.focus({preventScroll:true});
+    }
+  });
   word.addEventListener("pointerenter", () => { if (activeWord === word) clearTimeout(leaveTimer); });
   word.addEventListener("pointerleave", event => { if (activeWord === word) waitForPointer(event); });
 }
@@ -122,15 +145,59 @@ async function startAudio(audio) {
   catch (error) { if (error.name !== "AbortError") notify("无法播放，请检查音频文件是否完整"); }
 }
 play.onclick = () => {
-  pronunciation.pause();
+  stopWord();
   if (sentence.paused) startAudio(sentence);
   else sentence.pause();
 };
-one("#hear-word").onclick = () => {
-  sentence.pause();
-  pronunciation.currentTime = 0;
-  startAudio(pronunciation);
+// 仅朗读示例中的固定词。只选本机英语声音，不把页面或用户选词交给云端。
+function speakWord(key) {
+  function unavailable() {
+    stopWord();
+    const error = one(".voice-error", tip);
+    error.textContent = "本机英语发音不可用，可安装英语语音或听下方原句。";
+    error.hidden = false;
+    placeTip();
+  }
+  if (!speech || !window.SpeechSynthesisUtterance) return unavailable();
+  function tryVoice() {
+    const voices = speech.getVoices().filter(voice => voice.localService && /^en(?:[-_]|$)/i.test(voice.lang));
+    const voice = voices.find(v => /^en[-_]US$/i.test(v.lang)) || voices[0];
+    if (!voice) return false;
+    stopWord();
+    const job = new SpeechSynthesisUtterance(key);
+    speechJob = job;
+    job.voice = voice;
+    job.lang = voice.lang;
+    job.rate = .86;
+    hear.classList.add("speaking");
+    job.onend = () => { if (speechJob === job) { speechJob = undefined; hear.classList.remove("speaking"); } };
+    job.onerror = () => { if (speechJob === job) unavailable(); };
+    try { speech.speak(job); } catch { unavailable(); }
+    return true;
+  }
+  if (tryVoice()) return;
+  // 部分浏览器要等 voiceschanged 才能取得本机语音列表。
+  waitForVoices = tryVoice;
+  speech.addEventListener("voiceschanged", waitForVoices);
+  voiceTimer = setTimeout(() => { if (!tryVoice()) unavailable(); }, 1300);
+}
+hear.onclick = async () => {
+  if (!activeWord) return;
+  const word = activeWord;
+  const key = word.textContent.toLowerCase();
+  silence();
+  one(".voice-error", tip).hidden = true;
+  if (key !== "journey") return speakWord(key);
+  try {
+    pronunciation.currentTime = 0;
+    await pronunciation.play();
+  } catch (error) {
+    if (activeWord === word && error.name !== "AbortError") speakWord(key);
+  }
 };
+pronunciation.onplay = () => hear.classList.add("speaking");
+pronunciation.onpause = () => hear.classList.remove("speaking");
+speech?.getVoices();
 for (const event of ["play", "pause", "ended"]) {
   sentence.addEventListener(event, () => {
     showIcon(play, sentence.paused ? "play" : "pause");
@@ -212,7 +279,7 @@ function platform(key) {
 function openPanel(name) {
   silence();
   hideTip();
-  if (name === "preview") selectShot("home");
+  if (name === "preview") openExamples();
   else platform(name === "extension" ? "extension" : "windows");
   const dialog = one(name === "preview" ? "#preview" : "#install");
   dialog.showModal();
@@ -316,4 +383,5 @@ reducedMotion.addEventListener("change", () => {
   if (!viewer.hidden) showScene(currentScene.dataset.scene);
 });
 if (new URLSearchParams(location.search).get("view") === "scenery") toggleScenery(true);
-if (["#preview","#install","#extension"].includes(location.hash)) openPanel(location.hash.slice(1));
+if (["#preview","#install","#extension"].includes(location.hash))
+  window.addEventListener("DOMContentLoaded", () => openPanel(location.hash.slice(1)), { once:true });

@@ -86,7 +86,15 @@ h1 b { color: var(--blue); font-weight: inherit; }
 .version { display: flex; justify-content: center; align-items: center; gap: 14px; margin-top: 12px; font-size: 13px; color: #365777; }
 .version span { display: inline-flex; align-items: center; gap: 3px; }
 .version span::before { content: ""; height: 12px; width: 1px; background: #3f65984a; margin-right: 11px; }
-.version span a { font-weight: 600; gap: 1px; }
+.version span button { min-height: 26px; font-weight: 600; gap: 3px; color: #124f94; }
+.version span button:hover { text-decoration: underline; }
+.install-tip { margin: 0 0 16px; color: var(--muted); line-height: 1.7; font-size: 14px; }
+.tip .voice-error { margin-top: 5px; font-size: 13px; color: #ffdd97; }
+#hear-word.speaking { background: #356da5; color: white; }
+@media (max-width: 380px) {
+  .intro .version { font-size: 11px; gap: 6px; }
+  .version span::before { margin-right: 4px; }
+}
 
 .demo {
   width: min(630px,100%); position: relative; padding: 16px 30px 20px;
