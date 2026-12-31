@@ -31,6 +31,20 @@
 
 在「设置 → 翻译服务」里查看实际请求统计或选择预设。除 DeepSeek 和 OpenAI 外，还可填入 [Gemini](https://ai.google.dev/gemini-api/docs/openai)、[通义千问](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)、[智谱 GLM](https://docs.bigmodel.cn/cn/api/introduction)、[Kimi](https://platform.moonshot.cn/docs/intro) 或 [本地 Ollama](https://docs.ollama.com/api/openai-compatibility)。模型名为可编辑示例，请核对账户可用模型。Ollama 填本机已安装的模型名，固定使用 127.0.0.1 的 11434 端口，无需云端密钥。
 
+## 自包含包
+
+普通版与自包含版使用相同的本机学习数据。自包含版另带 .NET、Windows App SDK、VC++ 和备用 WebView2，适合缺少运行环境的电脑。可按[使用说明](STANDALONE.md)解压启动。当前公开的 v0.11.0 下载仍是普通版。
+
+构建需要 Windows x64、PowerShell 7.2+、Node.js 24、.NET 10 SDK 和 Visual Studio 的 x64 VC++ 可再发行库。从[微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)下载 x64 Fixed Version CAB，保留原文件名。按[微软部署文档](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)核对 Windows 10 上的读取权限。
+
+```powershell
+npm ci
+$cab = Get-ChildItem -LiteralPath "$HOME\Downloads" -Filter "Microsoft.WebView2.FixedVersionRuntime.*.x64.cab" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+npm run native:standalone -- -WebView2Cab $cab.FullName
+```
+
+脚本验证微软签名，在独立目录生成浏览器扩展、学习引擎和桌面文件。ZIP 输出到 `release/`，同名文件存在时可用 `-OutputDir` 另选目录。未能自动定位 VC++ 时，用 `-VcRedist` 指定 VS 的 `VC/Redist/MSVC/<版本>/x64/Microsoft.VC*.CRT` 实际文件夹。普通版继续使用下方构建流程。
+
 ## 从源码构建
 
 准备 Node.js 24、.NET 10 SDK 和 Windows x64 构建环境。在仓库根目录运行以下命令。如果当前正在使用同一发布目录，先从托盘退出 FloWord。

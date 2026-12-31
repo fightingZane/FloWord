@@ -1,3 +1,9 @@
+# 官网、扩展联动和自包含构建（2026-12-31）
+
+- 官网 4 项无窗口检查通过。覆盖点词、七词播放选择与中断、公开版链接和互动示例、窄屏操作。语音合成使用本机语音接口的模拟对象，包内录音静音播放。
+- 扩展 3 项无窗口检查通过。使用实际构建的 popup 和 wordbook 页面，在离线环境模拟 runtime 消息，覆盖中转在线与桌面已连、读取失败、主动导出 JSON。未连接真实浏览器或桌面资料。可设置 `FLOWORD_EXTENSION_DIR` 后运行 `npx playwright test tests/desktop-link.spec.mjs --workers=1`。
+- 应用范围的 TypeScript 检查、WXT、Vite 和 .NET 10 / Windows App SDK 自包含发布编译通过。只核对构建和模拟交互，未在干净 Windows 系统启动，未录音或调用翻译服务。
+
 # Windows 阅读和更新修正（2026-12-31）
 
 - `npm run native:test:reading-fixes` 所含的两组后台检查共 10 项通过。8 项 .NET 逻辑检查覆盖短词边界、重复词位、复合词与引号、日韩语句、迷你查词长度与分类、退出确认和导出拦截。2 项 React 静态渲染检查覆盖 PDF 待译与对照状态的正文和辅助说明。

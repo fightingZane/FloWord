@@ -4,6 +4,8 @@
 
 **[下载 Windows 版](https://github.com/fightingZane/FloWord/releases/latest)** · [安装与构建](windows/README.md) · [操作手册](docs/FEATURES.md) · [反馈问题](https://github.com/fightingZane/FloWord/issues)
 
+公开下载为 [Windows v0.11.0](https://github.com/fightingZane/FloWord/releases/tag/v0.11.0)。下方新版功能和[自包含包构建方式](windows/README.md#自包含包)对应当前源码。下载源码后，打开 [离线宣传页](website/index.html) 可体验五组交互示例。
+
 ## 先试一句
 
 输入 `I can can peaches.`。第一个 **can** 是“能”，第二个是“把……装罐”。
@@ -17,7 +19,7 @@
 | 想在哪里用 | 第一步 |
 | --- | --- |
 | Windows 电脑 | 完整解压 x64 安装包，运行 `FlowWord.exe`。点首页的「开始框选」或按 `Ctrl + K` 查词。 |
-| Chrome 或 Edge | 在桌面版引导里复制扩展目录，在浏览器扩展管理页加载已解压的扩展，再为目标网站授权。 |
+| Chrome 或 Edge | 在扩展管理页加载已解压的扩展，按网站授权。新版扩展的「已连桌面版」表示视频联动，词本独立保存。点「如何合并？」查看[迁移步骤](INSTALL.md)。 |
 | 想先试一下 | 下载源码，解压后打开 [website/index.html](website/index.html)。示例可以离线点词、播放原句和练习填空。 |
 
 ## Windows 源码版
