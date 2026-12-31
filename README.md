@@ -4,25 +4,19 @@
 
 <p align="center">
   <strong>看视频、读资料时查词，复习时回到那句话。</strong><br>
-  字幕精听　·　屏幕取词　·　PDF 对照阅读　·　原句复习
+  逐句精听 · 屏幕查词 · PDF 对照 · 原句复习
 </p>
 
 <p align="center">
-  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip"><img src="docs/assets/floword-windows.svg" width="220" alt="下载 Windows x64 自包含版"></a>
-  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip"><img src="docs/assets/floword-extension.svg" width="209" alt="下载 Chrome / Edge 扩展"></a>
-  <a href="https://fightingzane.github.io/FloWord/try/"><img src="docs/assets/floword-try.svg" width="152" alt="在线体验，无需安装"></a>
+  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip"><img src="docs/assets/floword-windows.svg" width="222" alt="下载 Windows x64 自包含版"></a>
+  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip"><img src="docs/assets/floword-extension.svg" width="222" alt="下载 Chrome / Edge 扩展"></a>
+  <a href="https://fightingzane.github.io/FloWord/try/"><img src="docs/assets/floword-try.svg" width="222" alt="在线体验，无需安装"></a>
 </p>
 
-<p align="center">
-  Windows x64 自包含版约 585 MB，已含扩展。只用 Chrome / Edge 可单独下载 13.5 MB 扩展。
-</p>
+https://github.com/user-attachments/assets/b5c33669-37e2-4231-ae11-a22ad61be92a
 
 <p align="center">
-  <a href="https://fightingzane.github.io/FloWord/#watch"><img src="docs/assets/floword-peach.jpg" alt="两个 can，意思一样吗？点击观看 FloWord 宣传片" width="720"></a>
-</p>
-
-<p align="center">
-  <a href="https://fightingzane.github.io/FloWord/#watch"><strong>▶ 观看宣传片 · 01:52</strong></a>　·　<a href="https://fightingzane.github.io/FloWord/">16 个章节与 77 项功能索引</a>　·　<a href="https://fightingzane.github.io/FloWord/FloWord-Peach-1080p60.mp4">正片 MP4</a>
+  <a href="https://fightingzane.github.io/FloWord/"><strong>互动版 · 16 个章节与 77 项功能</strong></a> · <a href="https://fightingzane.github.io/FloWord/FloWord-Peach-1080p60.mp4">原片 MP4</a>
 </p>
 
 ## 从一句话开始
