@@ -500,12 +500,9 @@ internal sealed partial class LookupPage : AppPage
         };
     }
 
-    private static string KindOf(string text) => text.Length > 150 || Regex.IsMatch(text, @"[.!?。！？]$") ?
-        "sentence" : text.Contains(' ') ? "phrase" : "word";
-
     private Button SaveAction(string term, string meaning, string code, int current)
     {
-        var kind = KindOf(term);
+        var kind = LookupMode.EntryKind(term);
         var add = Ui.Button("加入单词本", "\uE734");
         string? savedId = null;
         bool writing = false;

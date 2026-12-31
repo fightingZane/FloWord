@@ -21,6 +21,9 @@ internal sealed class MiniLookup : FloatWindow
     private string result = "";
     private TextDirection pair;
     private string last = "";
+    private int revision;
+    private string EntryLanguage => pair.ChineseSource ? pair.Target : pair.Source;
+    private bool CanSave => LookupMode.CanSaveMini(LearningLanguages.Known(EntryLanguage), last, result);
 
     private MiniLookup() : base("FloWord 迷你查词", false, true)
     {
@@ -88,6 +91,7 @@ internal sealed class MiniLookup : FloatWindow
 
     private void Clear()
     {
+        revision++;
         request?.Cancel(); request = null;
         result = last = "";
         answer.Text = "优先使用本机词典 · Esc 收起";
@@ -123,7 +127,8 @@ internal sealed class MiniLookup : FloatWindow
             else value = await pair.Translate(text, operation.Token);
             if (request != operation) return;
             result = answer.Text = value;
-            save.IsEnabled = LearningLanguages.Known(pair.Source) || LearningLanguages.Known(pair.Target) && value.Length <= 2000;
+            save.IsEnabled = CanSave;
+            if (value.Length > 2000) save.Content = Ui.Text("译文超过 2000 字，无法收藏");
         }
         catch (Exception error) { if (request == operation) answer.Text = error.Message; }
         finally { if (request == operation) request = null; }
@@ -131,14 +136,16 @@ internal sealed class MiniLookup : FloatWindow
 
     private async Task Save()
     {
+        if (!CanSave || !save.IsEnabled) return;
+        var current = revision;
         var text = last;
         var original = !pair.ChineseSource;
         var term = original ? text : result;
-        var entry = new JsonObject { ["kind"] = term.Length > 150 || term.EndsWith('.') ? "sentence" : term.Contains(' ') ? "phrase" : "word",
-            ["language"] = original ? pair.Source : pair.Target, ["text"] = term, ["translation"] = original ? result : text };
+        var entry = new JsonObject { ["kind"] = LookupMode.EntryKind(term),
+            ["language"] = EntryLanguage, ["text"] = term, ["translation"] = original ? result : text };
         save.IsEnabled = false;
         var response = await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_BOOK_SAVE", ["entry"] = entry, ["fillMissingMeaning"] = true });
-        if (text != last) return;
+        if (current != revision) return;
         var ok = (bool?)response["ok"] == true;
         save.Content = Ui.Text(ok ? "已收藏" : "重试收藏"); save.IsEnabled = !ok;
     }

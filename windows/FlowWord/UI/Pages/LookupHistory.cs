@@ -124,7 +124,7 @@ internal sealed partial class LookupPage
         star.Click += async (_, _) =>
         {
             star.IsEnabled = false;
-            var kind = item.View == "sentence" ? "sentence" : item.View == "term" ? (text.Contains(' ') ? "phrase" : "word") : KindOf(text);
+            var kind = item.View == "sentence" ? "sentence" : item.View == "term" ? (text.Contains(' ') ? "phrase" : "word") : LookupMode.EntryKind(text);
             if (!await Save(text, meaning, kind, language)) { star.IsEnabled = true; return; }
             star.Content = Ui.Icon("\uE735", 15, Ui.Accent);
             ToolTipService.SetToolTip(star, "已收藏");
