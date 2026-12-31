@@ -1,0 +1,6 @@
+*.pdf binary
+*.mp3 binary
+*.webp binary
+lexicon.js linguist-generated=true
+scheduler.js linguist-generated=true
+paper.js linguist-generated=true

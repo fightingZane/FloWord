@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f4f6fc">
+<meta name="description" content="直接试用 FloWord。在字幕里点词，框选图片识别英文，双栏阅读 PDF，用自己的例句练填空和听写。免登录，词本保存在本浏览器。">
+<title>FloWord 在线体验 · 在原句里学外语</title>
+<link rel="icon" href="assets/floword.svg">
+<link rel="preload" as="image" href="assets/lake.webp">
+<link rel="stylesheet" href="lab/look.css?v=31f">
+<link rel="stylesheet" href="lab/panels.css?v=31f"><link rel="stylesheet" href="lab/mobile.css?v=31f"><script>try{const t=localStorage.getItem('fw.lab.theme');if(t)document.documentElement.dataset.theme=t}catch{}if(new URLSearchParams(location.search).get('view')==='scenery')location.replace('index.html?view=scenery')</script>
+<script defer src="lab/lessons.js?v=31f"></script>
+<script defer src="lab/paper.js?v=31f"></script>
+<script defer src="lab/base.js?v=31f"></script>
+<script defer src="water.js"></script>
+<script defer src="glide.js"></script>
+<script defer src="woodland.js"></script>
+<script defer src="lab/motion.js?v=31f"></script>
+<script defer src="lab/listen.js?v=31f"></script>
+<script defer src="lab/sources.js?v=31f"></script>
+<script defer src="lab/scheduler.js?v=31f"></script>
+<script defer src="lab/practice.js?v=31f"></script>
+<script defer src="lab/guide.js?v=31f"></script>
+</head>
+<body>
+<header id="mainHead">
+ <div class="frame top">
+  <a href="#listen" class="logo" aria-label="FloWord 在线体验"><img src="assets/floword.svg" width="36" height="36" alt="">FloWord</a>
+  <nav id="nav" aria-label="学习工具"></nav>
+  <div class="headActions">
+   <button class="quiet" id="tourStart" data-act="tour"><i data-i="spark"></i>带我体验</button>
+   <button class="ib" id="theme" data-act="theme" aria-label="切换明暗" title="切换明暗"></button>
+   <button class="btn primary" data-act="install"><i data-i="download"></i>下载<span class="wide">应用</span></button>
+  </div>
+ </div>
+</header>
+<main class="frame" id="main"></main>
+<aside class="frame desktopNote" id="desktopNote" aria-label="Windows 版功能"></aside>
+<footer class="frame">
+ <span><i data-i="shield"></i>体验词本只保存在此浏览器</span>
+ <div><button data-act="info">使用说明</button><button data-act="connect">浏览器连接</button><a href="index.html?view=scenery">风景模式</a><a href="https://fightingzane.github.io/FloWord/">看宣传片</a><a href="https://github.com/fightingZane/FloWord" target="_blank" rel="noreferrer">GitHub ↗</a></div>
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="modal"></dialog>
+<div id="walk" hidden></div>
+<audio id="track" preload="metadata"></audio>
+<audio id="spoken" preload="none"></audio>
+<noscript>请开启 JavaScript 体验点词、听写与复习。<a href="https://github.com/fightingZane/FloWord/releases/latest">下载 FloWord</a></noscript>
+</body></html>
