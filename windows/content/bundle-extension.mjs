@@ -2,7 +2,7 @@ import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 
-const source = resolve('.output/chrome-mv3');
+const source = resolve(process.argv[3] ?? '.output/chrome-mv3');
 const output = resolve(process.argv[2] ?? 'windows/publish');
 const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'));
 if (manifest.key || !manifest.permissions?.includes('nativeMessaging')) throw new Error('原生扩展包清单异常');

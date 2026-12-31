@@ -33,7 +33,22 @@ internal sealed class Engine
     {
         if (Environment is not null) return Environment;
         var options = new CoreWebView2EnvironmentOptions { AdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows", Language = "zh-CN" };
+#if FLOWWORD_STANDALONE
+        // 优先使用系统可更新的 Evergreen，系统未安装运行时时才加载包内的固定版本。
+        var bundled = Path.Combine(AppPaths.AppDir, "WebView2Fixed");
+        try
+        {
+            Environment = await CoreWebView2Environment.CreateWithOptionsAsync("", AppPaths.WebViewData, options);
+        }
+        catch (Exception error) when ((error is FileNotFoundException or DirectoryNotFoundException ||
+            error.HResult is unchecked((int)0x80070002) or unchecked((int)0x80070003)) &&
+            File.Exists(Path.Combine(bundled, "msedgewebview2.exe")))
+        {
+            Environment = await CoreWebView2Environment.CreateWithOptionsAsync(bundled, AppPaths.WebViewData, options);
+        }
+#else
         Environment = await CoreWebView2Environment.CreateWithOptionsAsync("", AppPaths.WebViewData, options);
+#endif
         return Environment;
     }
 

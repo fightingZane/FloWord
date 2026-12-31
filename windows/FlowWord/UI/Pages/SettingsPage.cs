@@ -130,7 +130,11 @@ internal sealed partial class SettingsPage : AppPage
 
         // 7. 更新
         Category("update", "更新");
+#if FLOWWORD_STANDALONE
+        Section("更新", "当前为 Windows 自包含版。仅检查匹配的自包含更新包，词本和设置与普通版共用。");
+#else
         Section("更新", "检查并安装 FloWord 原生版的新版本。单词本、复习记录和设置都在数据文件夹里，更新不会改动。");
+#endif
         updateCard = Add(BuildUpdateCard());
         keywords[updateCard] = "检查更新 升级 新版本 版本号 自动更新 手动更新";
         var updateMode = FeatureOptions.BoundCombo(

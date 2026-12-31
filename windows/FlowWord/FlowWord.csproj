@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- FloWord 原生 Windows 版：WinUI 3（Windows App SDK 1.8，非打包、依赖系统已装的 Windows App Runtime 1.8） -->
+  <!-- 默认使用系统运行时。native:standalone 单独携带 .NET、Windows App SDK 和备用 WebView2。 -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -24,6 +24,9 @@
     <Company>FloWord</Company>
     <EnableDefaultPageItems>true</EnableDefaultPageItems>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <DefineConstants Condition="'$(WindowsAppSDKSelfContained)' == 'true' and '$(SelfContained)' == 'true'">$(DefineConstants);FLOWWORD_STANDALONE</DefineConstants>
+    <FloWordWebRoot Condition="'$(FloWordWebRoot)' == ''">..\..\desktop\dist</FloWordWebRoot>
+    <FloWordContentRoot Condition="'$(FloWordContentRoot)' == ''">..\content\dist</FloWordContentRoot>
     <NoWarn>$(NoWarn);CA1416;CS8618;CS8602;CS8604;CS8600;CS8601;CS8603;CS8625</NoWarn>
   </PropertyGroup>
 
@@ -46,13 +49,13 @@
   <!-- 复用的学习引擎与网页界面（npm run desktop:build 生成）、学习浏览器注入脚本、Codex 桥接脚本：构建后原样复制到输出目录，不参与资源索引 -->
   <Target Name="CopyFloWordWeb" AfterTargets="Build;Publish">
     <ItemGroup>
-      <FloWordWeb Include="..\..\desktop\dist\**\*" />
-      <FloWordNative Include="..\content\dist\**\*" />
+      <FloWordWeb Include="$(FloWordWebRoot)\**\*" />
+      <FloWordNative Include="$(FloWordContentRoot)\**\*" />
       <FloWordBridge Include="..\..\scripts\codex-bridge.mjs" />
     </ItemGroup>
     <Error Condition="!Exists('$(PkgWhisper_net_Runtime)\build\win-x64\whisper.dll')" Text="缺少本地语音识别运行库，请先还原 NuGet 依赖" />
-    <Error Condition="!Exists('..\..\desktop\dist\index.html')" Text="缺少学习引擎网页资源，请先在仓库根目录运行 npm run desktop:build" />
-    <Error Condition="!Exists('..\content\dist\content.js')" Text="缺少学习浏览器注入脚本，请先运行 node windows/content/build.mjs" />
+    <Error Condition="!Exists('$(FloWordWebRoot)\index.html')" Text="缺少学习引擎网页资源，请先在仓库根目录运行 npm run desktop:build" />
+    <Error Condition="!Exists('$(FloWordContentRoot)\content.js')" Text="缺少学习浏览器注入脚本，请先运行 node windows/content/build.mjs" />
     <Copy SourceFiles="@(FloWordWeb)" DestinationFiles="@(FloWordWeb->'$(OutDir)web\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(FloWordNative)" DestinationFiles="@(FloWordNative->'$(OutDir)web\native\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(FloWordBridge)" DestinationFolder="$(OutDir)bridge" SkipUnchangedFiles="true" />

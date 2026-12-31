@@ -21,7 +21,12 @@ internal static class UpdateService
     public const string LastCheckKey = "native.update.lastCheck";
     public const string ReleasesPage = "https://github.com/fightingZane/Flowword/releases";
     private const string DefaultFeed = "https://api.github.com/repos/fightingZane/Flowword/releases?per_page=20";
+#if FLOWWORD_STANDALONE
+    // 普通更新包会移除随包运行时，不能用它覆盖自包含版。
+    private const string UpdateManifest = "floword-standalone-update.json";
+#else
     private const string UpdateManifest = "floword-update.json";
+#endif
     private const string Platform = "win-x64";
     private static readonly TimeSpan Interval = TimeSpan.FromHours(6);
 

@@ -10,7 +10,11 @@ internal static class AppPaths
     public static string WebViewData => Path.Combine(DataDir, "WebView2");
     public static string SettingsFile => Path.Combine(DataDir, "settings.json");
     public static string MigrationFile => Path.Combine(DataDir, "migration-pending.json");
+#if FLOWWORD_STANDALONE
+    public static string UpdatesDir => Path.Combine(DataDir, "Updates-Standalone");
+#else
     public static string UpdatesDir => Path.Combine(DataDir, "Updates");
+#endif
 
     // InstanceScope 单实例锁与安装锁的名称后缀：指定了独立数据目录（开发、自动化测试）时按目录区分，可与正式版同时运行
     public static string InstanceScope { get; } = Environment.GetEnvironmentVariable("FLOWWORD_NATIVE_DATA") is { Length: > 0 } custom ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(custom).ToLowerInvariant())))[..12] : "";
