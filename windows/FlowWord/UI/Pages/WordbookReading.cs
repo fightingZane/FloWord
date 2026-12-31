@@ -64,15 +64,13 @@ internal sealed partial class WordbookPage
         return body;
     }
 
-    private static TextBlock ExampleLine(string sentence, string term, int? at)
+    private static TextBlock ExampleLine(string sentence, string term, int? at, string language)
     {
         var line = Ui.Text(sentence, 16);
         line.IsTextSelectionEnabled = true;
         line.LineHeight = 26;
-        if (string.IsNullOrWhiteSpace(term) || term.Length >= sentence.Length) return line;
-        var start = at ?? sentence.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-        if (start < 0 || start > sentence.Length - term.Length ||
-            !sentence.AsSpan(start, term.Length).Equals(term.AsSpan(), StringComparison.OrdinalIgnoreCase)) return line;
+        var start = ExampleMatch.Find(sentence, term, at, language);
+        if (start < 0) return line;
         line.Text = "";
         line.Inlines.Add(new Run { Text = sentence[..start] });
         line.Inlines.Add(new Run { Text = sentence.Substring(start,term.Length), FontWeight = FontWeights.Bold, Foreground = Ui.Accent });

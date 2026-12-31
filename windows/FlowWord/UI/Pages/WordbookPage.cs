@@ -635,14 +635,31 @@ internal sealed partial class WordbookPage : AppPage
         var editorPanel = Ui.Stack(10, meaning, extra, draftBar, Ui.Wrap(6, save));
         StackPanel readPanel = null!;
         readPanel = ReadingFields(entry, original, () => ChangeEditor(true));
-        void ChangeEditor(bool open)
+        void FocusMeaning()
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (editor == editorVersion && IsLoaded && meaning.IsLoaded &&
+                    editorPanel.Visibility == Visibility.Visible && !MainWindow.NoActivateTest)
+                    meaning.Focus(FocusState.Programmatic);
+            });
+        }
+        void OnMeaningLoaded(object sender, RoutedEventArgs args)
+        {
+            meaning.Loaded -= OnMeaningLoaded;
+            FocusMeaning();
+        }
+        void ChangeEditor(bool open, bool focus = true)
         {
             if (editor != editorVersion) return;
             editorPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             readPanel.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
             edit.Content = Ui.Row(5, Ui.Icon(open ? "\uE8A5" : "\uE70F", 14), Ui.Text(open ? "阅读" : "编辑"));
             Ui.AutomationName(edit, open ? "返回阅读" : "编辑词条");
-            if (open && meaning.IsLoaded) meaning.Focus(FocusState.Programmatic);
+            meaning.Loaded -= OnMeaningLoaded;
+            if (!open || !focus) return;
+            if (meaning.IsLoaded) FocusMeaning();
+            else meaning.Loaded += OnMeaningLoaded;
         }
         edit.Click += (_, _) =>
         {
@@ -652,7 +669,7 @@ internal sealed partial class WordbookPage : AppPage
         };
         detail.Children.Add(readPanel);
         detail.Children.Add(editorPanel);
-        ChangeEditor(draft is not null);
+        ChangeEditor(draft is not null, focus: false);
         var review = entry["review"] as JsonObject;
         if (review is not null) detail.Children.Add(Ui.Caption($"下次复习：{DateTimeOffset.FromUnixTimeMilliseconds(review["dueAt"]?.GetValue<long>() ?? 0).LocalDateTime:M月d日} · 已复习 {review["repetitions"]} 次"));
         FrameworkElement contextTitle = Ui.Strong("来源语境");
@@ -688,8 +705,9 @@ internal sealed partial class WordbookPage : AppPage
                 if (local) App.Shell?.Open("lookup", new LookupPage.LocalSentence(sentence));
                 else if (capture is not null) await App.Engine.Send(new JsonObject { ["type"] = "FLOWWORD_REPLAY_SOURCE", ["source"] = capture.DeepClone() });
             });
-            var example = ExampleLine(sentence, entry["text"]?.ToString() ?? "", (int?)capture?["wordStart"]);
-            var sourceBody = Ui.Stack(7, Ui.WithAction(example, LearningViews.SpeakButton(sentence, LearningLanguages.EntryLanguage(entry))));
+            var language = LearningLanguages.EntryLanguage(entry);
+            var example = ExampleLine(sentence, entry["text"]?.ToString() ?? "", (int?)capture?["wordStart"], language);
+            var sourceBody = Ui.Stack(7, Ui.WithAction(example, LearningViews.SpeakButton(sentence, language)));
             var sentenceMeaning = capture?["translation"]?.ToString() ?? "";
             var contextual = occurrence["translation"]?.ToString() ?? "";
             if (sentenceMeaning.Length > 0 && sentenceMeaning != entry["translation"]?.ToString()) sourceBody.Children.Add(Ui.Body2(sentenceMeaning));
