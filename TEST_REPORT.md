@@ -1,3 +1,9 @@
+# Windows 阅读和更新修正（2026-12-31）
+
+- `npm run native:test:reading-fixes` 所含的两组后台检查共 10 项通过。8 项 .NET 逻辑检查覆盖短词边界、重复词位、复合词与引号、日韩语句、迷你查词长度与分类、退出确认和导出拦截。2 项 React 静态渲染检查覆盖 PDF 待译与对照状态的正文和辅助说明。
+- 核对了「更多预设」的五个模型名，保留原值。官方示例见 [Gemini](https://ai.google.dev/gemini-api/docs/openai) 的 `gemini-helium`、[通义千问](https://help.aliyun.com/zh/model-studio/get-api-key) 的 `qwen-plus`、[智谱](https://docs.bigmodel.cn/cn/api/introduction) 的 `glm-5.4`、[Kimi](https://platform.moonshot.cn/docs/overview) 的 `kimi-k3.1-pro` 和 [Ollama](https://ollama.com/library/qwen3:4b) 的 `qwen3:4b`。账号权限、服务地区及本机已安装的模型仍以实际环境为准。
+- Windows x64 Release 编译和桌面阅读器 Vite 构建通过。未打开窗口，未读取播放设备，未连接模型。编辑焦点、对话框、字幕线程切换及读屏软件实际播报仅核对代码与构建，未做实机验收。
+
 # Windows 日常使用优化（2026-12-30）
 
 - `npm run native:test:daily` 对应的 .NET 控制台项目通过 10 项检查。使用自制文字，直接编译字幕与草稿的生产代码。
