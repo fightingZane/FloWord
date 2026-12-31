@@ -1,10 +1,10 @@
 # FloWord Windows 版
 
-[下载 x64 版](https://github.com/fightingZane/FloWord/releases/latest) · [操作手册](../docs/FEATURES.md) · [问题清单](../docs/REVIEW_2026-12-29.md)
+[下载 Windows x64 自包含版](https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip) · [安装步骤](STANDALONE.md) · [操作手册](../docs/FEATURES.md) · [问题清单](../docs/REVIEW_2026-12-29.md)
 
 ## 安装与使用
 
-将 ZIP 完整解压到可写目录，运行 `FlowWord.exe`。需要 Windows 10 19041 或更新的 x64 系统。启动失败时，检查 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)、[Windows App Runtime 1.8](https://learn.microsoft.com/zh-cn/windows/apps/windows-app-sdk/downloads-archive#windows-app-sdk-18) 和 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
+需要 Windows 10 19041 或更新的 x64 系统。将 ZIP 完整解压到新的可写目录，运行 `FlowWord.exe`。自包含版随包提供运行库。使用旧普通版时，需另外安装 [.NET 10 桌面运行时](https://dotnet.microsoft.com/download/dotnet/10.0)、[Windows App Runtime 1.8](https://learn.microsoft.com/zh-cn/windows/apps/windows-app-sdk/downloads-archive#windows-app-sdk-18) 和 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 - **首页**　按使用场景进入字幕、PDF 或屏幕取词。要配置翻译，点「选择翻译方式」。点进度环设置每日目标。「最近学习」和「猜猜词义」均可隐藏。
 - **单词本**　原句优先高亮收藏时选中的词。点「编辑」或双击释义后可直接输入。切换词条保留草稿，退出前请保存。Ctrl + F 搜索，Ctrl + A 全选本页，Delete 删除后可撤销。支持按所选、筛选或全部导出。
@@ -33,7 +33,7 @@
 
 ## 自包含包
 
-普通版与自包含版使用相同的本机学习数据。自包含版另带 .NET、Windows App SDK、VC++ 和备用 WebView2，适合缺少运行环境的电脑。可按[使用说明](STANDALONE.md)解压启动。当前公开的 v0.11.0 下载仍是普通版。
+普通版与自包含版使用相同的本机学习数据。自包含版另带 .NET、Windows App SDK、VC++ 和备用 WebView2。新版自包含构建为 `0441aa42`，版本号仍为 0.11.0。切换前先备份词本，退出托盘中的旧版，再按[使用说明](STANDALONE.md)解压启动。
 
 构建需要 Windows x64、PowerShell 7.2+、Node.js 24、.NET 10 SDK 和 Visual Studio 的 x64 VC++ 可再发行库。从[微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)下载 x64 Fixed Version CAB，保留原文件名。按[微软部署文档](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)核对 Windows 10 上的读取权限。
 

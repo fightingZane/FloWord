@@ -1,41 +1,51 @@
-# FloWord
+<h1 align="center">
+  <img src="website/assets/floword.svg" width="40" height="40" alt="" align="absmiddle"> FloWord
+</h1>
 
-看视频、读网页时查词，把单词和原句一起收藏。复习时，用当时那句话回想词义。
+<p align="center">
+  <strong>看视频、读资料时查词，复习时回到那句话。</strong><br>
+  字幕精听　·　屏幕取词　·　PDF 对照阅读　·　原句复习
+</p>
 
-**[下载 Windows 版](https://github.com/fightingZane/FloWord/releases/latest)** · [安装与构建](windows/README.md) · [操作手册](docs/FEATURES.md) · [反馈问题](https://github.com/fightingZane/FloWord/issues)
+<p align="center">
+  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip"><img src="docs/assets/floword-windows.svg" width="220" alt="下载 Windows x64 自包含版"></a>
+  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip"><img src="docs/assets/floword-extension.svg" width="209" alt="下载 Chrome / Edge 扩展"></a>
+  <a href="https://fightingzane.github.io/FloWord/try/"><img src="docs/assets/floword-try.svg" width="152" alt="在线体验，无需安装"></a>
+</p>
 
-公开下载为 [Windows v0.11.0](https://github.com/fightingZane/FloWord/releases/tag/v0.11.0)。下方新版功能和[自包含包构建方式](windows/README.md#自包含包)对应当前源码。下载源码后，打开 [离线宣传页](website/index.html) 可体验五组交互示例。
+<p align="center">
+  Windows x64 自包含版约 585 MB，已含扩展。只用 Chrome / Edge 可单独下载 13.5 MB 扩展。
+</p>
 
-## 先试一句
+<p align="center">
+  <a href="https://fightingzane.github.io/FloWord/#watch"><img src="docs/assets/floword-peach.jpg" alt="两个 can，意思一样吗？点击观看 FloWord 宣传片" width="720"></a>
+</p>
 
-输入 `I can can peaches.`。第一个 **can** 是“能”，第二个是“把……装罐”。
+<p align="center">
+  <a href="https://fightingzane.github.io/FloWord/#watch"><strong>▶ 观看宣传片 · 01:52</strong></a>　·　<a href="https://fightingzane.github.io/FloWord/">16 个章节与 77 项功能索引</a>　·　<a href="https://fightingzane.github.io/FloWord/FloWord-Peach-1080p60.mp4">正片 MP4</a>
+</p>
 
-在当前 Windows 源码版里，点原文中的词就能看释义。移开鼠标，释义自动收起。点星标可连同原句一起保存，之后做填空、选词义或听写。
+## 从一句话开始
 
-<img src="website/assets/words.png" alt="字幕卡中点第二个 can，查看它在原句里的含义和作用。示例使用本地模拟回答。" width="360">
+**I can can peaches.** 第一个 *can* 是“能”，第二个是“把……装罐”。点一下就能看它在这句话里的用法。
 
-## 选择入口
+- **听漏了一句**　暂停看双语字幕，减速循环重听。没有字幕时，Windows 版可以用本机 Whisper 听写电脑声音。
+- **读到一个生词**　网页上悬浮查义，图片里框选文字，PDF 左右对照。看不懂的段落还能继续问。
+- **过几天再复习**　把词和原句一起收藏。用自己的例句填空、选词义、练听写，也能导出到 Anki 或 CSV。
 
-| 想在哪里用 | 第一步 |
-| --- | --- |
-| Windows 电脑 | 完整解压 x64 安装包，运行 `FlowWord.exe`。点首页的「开始框选」或按 `Ctrl + K` 查词。 |
-| Chrome 或 Edge | 在扩展管理页加载已解压的扩展，按网站授权。新版扩展的「已连桌面版」表示视频联动，词本独立保存。点「如何合并？」查看[迁移步骤](INSTALL.md)。 |
-| 想先试一下 | 下载源码，解压后打开 [website/index.html](website/index.html)。示例可以离线点词、播放原句和练习填空。 |
+## 安装
 
-## Windows 源码版
+**[Windows 10 / 11 x64](windows/STANDALONE.md)**　完整解压到新文件夹，运行 `FlowWord.exe`。语音模型按需安装。
 
-首页按网页字幕、电脑声音、PDF 和其他软件分入口。首次配置时点「选择翻译方式」，选用途、核对服务，再保存。
+**[Chrome / Edge](INSTALL.md)**　解压后打开扩展管理页，开启开发者模式，加载解压目录。升级前保留原路径并备份词本。
 
-- **查词与翻译**　支持中外互译、离线查英文和从历史收藏。可在「设置 → 快捷键」绑定迷你查词窗。
-- **[悬浮双语字幕](website/assets/live.png)**　[Whisper](windows/README.md) 在本机识别电脑声音，也可加载字幕文件。选播放设备，停留后点词查义、点星收藏。勾选记录后，停止字幕仍能导出双语 TXT 或 SRT。退出应用前请保存。
-- **原句复习**　在句子中填空或听写，揭晓后点其他单词查义并带句收藏。评分前能看预计间隔，误评可撤销。
-- **[PDF 对照阅读](website/assets/pdf.jpg)**　左边看原页，右边点段落翻译。点 Aa 调字号与行距，可记住进度或另存译文 PDF。
-- **框选提问**　在 PDF 或任意程序里框住文字，松手后输入问题。划词后点「讲解」可直接发起首问。
+英语词典和截图识别在本机运行。桌面和扩展词本独立，可用 JSON 迁移。云端翻译和 AI 会发送必要文字与语境，服务可能收费。
 
-体验以上功能和点词浮层，请[从源码构建](windows/README.md)。公开下载包的功能以 [Releases](https://github.com/fightingZane/FloWord/releases) 为准。
+[使用手册](docs/FEATURES.md) · [版本与校验值](https://github.com/fightingZane/FloWord/releases/latest) · [反馈](https://github.com/fightingZane/FloWord/issues) · [开发文档](docs/README.md) · [移动端进度](mobile/README.md) · [MIT 许可](LICENSE)
 
-英语词典和截图识别在本机运行。开启联网翻译或 AI 解析后，相关文字会发给你选择的服务，可能产生费用。词本保存在本地，换设备前请导出 JSON 备份。
+<details>
+<summary>更新记录、测试与第三方许可</summary>
 
-[开发文档](docs/README.md) · [更新记录](CHANGELOG.md) · [测试报告](TEST_REPORT.md) · [手机端进度](mobile/README.md)
+[更新记录](CHANGELOG.md) · [测试报告](TEST_REPORT.md) · [ECDICT](vendor/ecdict/README.md) · [Tesseract.js](https://github.com/naptha/tesseract.js) · [PDF.js](https://github.com/mozilla/pdf.js) · [页面字体](website/assets/OFL.txt)
 
-项目采用 [MIT 许可](LICENSE)。[ECDICT 词典](vendor/ecdict/README.md)、Tesseract.js、PDF.js 和[页面字体](website/assets/OFL.txt)遵循各自的许可。
+</details>

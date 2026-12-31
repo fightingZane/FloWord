@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="209" height="52" viewBox="0 0 209 52" role="img" aria-label="下载浏览器扩展">
+  <rect width="209" height="52" rx="15" fill="#E3EEFF"/>
+  <g transform="translate(22 16) scale(.625)" color="#163EAE"><path d="M16 2v19M8 13l8 8 8-8M3 21v7h26v-7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.7"/></g>
+  <text x="119.5" y="32" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,PingFang SC,Noto Sans CJK SC,sans-serif" font-size="17" font-weight="600" fill="#163EAE">下载浏览器扩展</text>
+</svg>
