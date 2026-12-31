@@ -11,5 +11,8 @@
     <Compile Include="../../FlowWord/Core/CaptionTranscript.cs" Link="CaptionTranscript.cs" />
     <Compile Include="../../FlowWord/Core/TranscriptShelf.cs" Link="TranscriptShelf.cs" />
     <Compile Include="../../FlowWord/Core/WordbookDrafts.cs" Link="WordbookDrafts.cs" />
+    <Compile Include="../../FlowWord/Core/ExampleMatch.cs" Link="ExampleMatch.cs" />
+    <Compile Include="../../FlowWord/Core/LookupMode.cs" Link="LookupMode.cs" />
+    <Compile Include="../../FlowWord/Core/ExitState.cs" Link="ExitState.cs" />
   </ItemGroup>
 </Project>

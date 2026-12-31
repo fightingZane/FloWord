@@ -34,6 +34,7 @@
     "native:test:motion": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-capture-motion.ps1",
     "native:test:desktop-study": "vitest run tests/desktop-study.test.ts --maxWorkers=1 && dotnet run --project windows/tests/DesktopStudyChecks/DesktopStudyChecks.csproj -c Release",
     "native:test:daily": "dotnet run --project windows/tests/DailyUseChecks/DailyUseChecks.csproj -c Release",
+    "native:test:reading-fixes": "dotnet run --project windows/tests/DailyUseChecks/DailyUseChecks.csproj -c Release -- --reading-only && vitest run tests/pdf-reading-accessibility.test.ts --maxWorkers=1",
     "native:test:interactions": "dotnet run --project windows/tests/InteractionChecks/InteractionChecks.csproj -c Release",
     "native:test:study": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-study.ps1",
     "native:test:practice": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/native-practice.ps1",

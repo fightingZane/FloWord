@@ -7,6 +7,12 @@ static void Check(string scenario, bool passed)
     Console.WriteLine("PASS " + scenario);
 }
 
+if (args.Contains("--reading-only"))
+{
+    ReadingChecks.Run(Check);
+    return;
+}
+
 var shelf = new TranscriptShelf();
 var history = new CaptionHistory();
 history.Receive("One", "", "", false);
