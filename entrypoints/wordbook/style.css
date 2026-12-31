@@ -3,6 +3,11 @@
 html, body, #root { margin: 0; min-height: 100%; background: var(--fw-desk); }
 html { scrollbar-width: thin; scrollbar-color: var(--fw-strong) transparent; }
 .book { min-height: 100vh; background: var(--fw-desk); }
+.book-transfer { margin: 8px 0 14px; font-size: 14px; line-height: 1.65; color: var(--fw-ink2); scroll-margin-top: 84px; }
+.book-transfer summary { width: fit-content; cursor: pointer; color: var(--fw-accent-text); }
+.book-transfer[open] { background: var(--fw-wash); border: 1px solid var(--fw-line); border-radius: var(--fw-r2); padding: 12px 16px; }
+.book-transfer p { margin: 8px 0 0; }
+.book-transfer ol { color: var(--fw-ink); margin: 6px 0 10px; padding-left: 1.4em; }
 
 .book-header { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 56px; padding: 8px 20px; background: var(--fw-desk); }
 .book-wordmark { display: flex; align-items: center; gap: 12px; min-width: 228px; font-size: 14px; }

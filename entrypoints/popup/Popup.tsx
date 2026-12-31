@@ -3,8 +3,41 @@ import { browser } from 'wxt/browser';
 import type { PageStatus, Settings } from '../../src/core/types';
 import { DEFAULT_SETTINGS, readSettings, writeSetting } from '../../src/storage/settings';
 import { FlowMark, Icon } from '../../src/ui/Icons';
+import type { DesktopBridgeStatus } from '../../src/services/desktop-bridge';
+
+type Connection = 'checking' | 'connected' | 'independent' | 'unknown';
+const labels = { checking: '检查连接…', connected: '已连桌面版', independent: '独立使用', unknown: '连接状态未知' };
+
+// 只读后台确认过的桌面握手状态。中转进程存活不代表桌面窗口已启动。
+function useDesktopConnection() {
+  const [connection, setConnection] = useState<Connection>('checking');
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (!active) return;
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const status: (DesktopBridgeStatus & { ok: boolean }) | null = await Promise.race([
+          browser.runtime.sendMessage({ type: 'FLOWWORD_DESKTOP_BRIDGE_STATUS' }),
+          new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 2200); }),
+        ]);
+        if (active) setConnection(!status?.ok || typeof status.connected !== 'boolean' ? 'unknown'
+          : status.enabled && status.hasPermission && status.hostReady && status.connected ? 'connected' : 'independent');
+      } catch { if (active) setConnection('unknown'); }
+      finally {
+        clearTimeout(timeout);
+        if (active) timer = setTimeout(refresh, 3000);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
+  return connection;
+}
 
 export function Popup() {
+  const connection = useDesktopConnection();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [page, setPage] = useState<PageStatus | null>(null);
   const [saving, setSaving] = useState(false);
@@ -80,6 +113,16 @@ export function Popup() {
     }
   }
 
+  // 嵌入网页的设置不显示桌面连接，必须进入扩展自己的完整页。
+  async function openDesktopGuide(book: boolean) {
+    try {
+      const url = book ? browser.runtime.getURL('/wordbook.html') + '#desktop-transfer'
+        : browser.runtime.getURL('/settings.html') + '?view=scope#desktop-bridge';
+      await browser.tabs.create({ url });
+      window.close();
+    } catch { setError('打开失败，请重新打开扩展后重试。'); }
+  }
+
   // openScope 优先在当前悬浮框打开总设置，未启用网站时使用扩展来源入口完成授权
   async function openScope() {
     try { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); if (!tab?.id) throw new Error(); const response = await browser.tabs.sendMessage(tab.id, { type: 'FLOWWORD_PANEL_OPEN', view: 'scope' }); if (!response?.ok) throw new Error(); window.close(); }
@@ -97,7 +140,10 @@ export function Popup() {
   }
   const host = siteOrigin ? new URL(siteOrigin).host : page ? 'youtube.com' : '';
   return <main className="popup">
-    <header><span className="logo"><FlowMark size={23} /></span><span className="wordmark">FloWord</span><span className="version">{browser.runtime.getManifest().version}</span></header>
+    <header><span className="logo"><FlowMark size={23} /></span><span className="wordmark">FloWord</span><span className="version">{browser.runtime.getManifest().version}</span>
+      <button type="button" className="desktop-link" data-state={connection} title="查看桌面连接设置"
+        onClick={() => void openDesktopGuide(false)}><span aria-live="polite">{labels[connection]}</span><Icon name="settings" size={14} /></button>
+    </header>
     <p className="page-hint" role="status"><span data-connected={Boolean(page?.enabled)} />{host && <b>{host}</b>}{hint}</p>
     {siteOrigin && !page && <button type="button" className="fw-primary popup-wide" disabled={saving} onClick={() => void enableSite()}>在此网站启用 · {siteOrigin}</button>}
     {error && <p className="error" role="alert">{error}</p>}
@@ -106,6 +152,9 @@ export function Popup() {
       <button type="button" aria-label="打开单词本" onClick={() => void openPanel('book')}><Icon name="book" size={21} /><span>单词本</span></button>
       <button type="button" aria-label={`框选图片翻译${imageKey ? ` · ${imageKey}` : ''}`} title={imageKey || '未绑定快捷键'} onClick={() => void browser.runtime.sendMessage({ type: 'FLOWWORD_IMAGE_START' }).then((response) => { if (!response?.ok) setError(response?.error || '图片框选启动失败'); else window.close(); })}><Icon name="crop" size={21} /><span>框选图片</span></button>
       <button type="button" aria-label="打开本地PDF文字阅读" onClick={() => void browser.runtime.sendMessage({ type: 'FLOWWORD_PDF_OPEN' })}><Icon name="pdf" size={21} /><span>本地 PDF</span></button>
+    </div>
+    <div className="book-local"><span>扩展与桌面词本独立保存</span>
+      <button type="button" onClick={() => void openDesktopGuide(true)}>如何合并？</button>
     </div>
     <footer>
       {page && <details className="howto"><summary>网页阅读</summary><div><button type="button" onClick={event => { if (event.isTrusted) void openReader('bilingual'); }}>双语网页</button><button type="button" onClick={event => { if (event.isTrusted) void openReader('chinese'); }}>仅显示译文</button><button type="button" onClick={event => { if (event.isTrusted) void openReader('paragraph'); }}>段落悬停翻译</button></div></details>}

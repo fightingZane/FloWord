@@ -74,7 +74,7 @@ function OccurrenceSources({ entryId, sourceId, onChanged }: { entryId: string; 
 
 // Wordbook 表示完整学习档案，无参数，以后台索引分页读取收藏与视频摘要
 // 所有写入交给后台事务，主题与布局本地保存，列表不加载整个语境库
-export function Wordbook() {
+export function Wordbook({ extension = false }: { extension?: boolean } = {}) {
   const [entries, setEntries] = useState<WordbookEntry[]>([]); const [total, setTotal] = useState(0); const [summary, setSummary] = useState<Summary>({ videos: [], total: 0, parts: [], tags: [] });
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<WordbookEntry | null>(null); const [filters, setFilters] = useState({ search: '', kind: '', part: '', exam: '', tag: '', status: '' });
@@ -184,6 +184,16 @@ export function Wordbook() {
       {!sidebarCollapsed && <><div className="book-scopes"><button className="book-all" type="button" aria-pressed={!video && !sourceKind} onClick={() => chooseSourceKind('')}><span>全部收藏</span><strong>{summary.total}</strong></button><button className="book-all" type="button" aria-pressed={!video && sourceKind === 'video'} onClick={() => chooseSourceKind('video')}><span>视频来源</span><strong>{summary.videos.filter((source) => (!source.kind || source.kind === 'video')).length}</strong></button><button className="book-all" type="button" aria-pressed={!video && sourceKind === 'web'} onClick={() => chooseSourceKind('web')}><span>网页来源</span><strong>{summary.videos.filter((source) => source.kind === 'web').length}</strong></button>{summary.videos.some((source) => source.kind === 'desktop') && <button className="book-all" type="button" aria-pressed={!video && sourceKind === 'desktop'} onClick={() => chooseSourceKind('desktop')}><span>桌面来源</span><strong>{summary.videos.filter((source) => source.kind === 'desktop').length}</strong></button>}</div><nav className="book-video-list" aria-label="学习来源">{summary.videos.filter((source) => !sourceKind || (source.kind || 'video') === sourceKind).map((source) => <VideoItem key={source.id} source={source} selected={video === source.id} thumbnails={thumbnails && preferencesReady} onSelect={() => chooseVideo(source.id)} />)}</nav>{!summary.videos.length && <p className="book-sidebar-empty">收藏词句后<br />在这里按来源查看</p>}</>}
     </aside><div ref={content} className="book-content">{lookingUp ? <WordLookup onClose={() => setLookingUp(false)} /> : reviewing ? <ReviewSession sourceId={video || undefined} sourceKind={sourceKind || selectedVideo?.kind} onClose={() => { setReviewing(false); reload(); }} /> : <>
       <section className="book-overview"><div><h1>{selectedVideo?.title || (sourceKind === 'web' ? '网页收藏' : sourceKind === 'video' ? '视频收藏' : sourceKind === 'desktop' ? '桌面收藏' : '全部收藏')}</h1><p className="book-subtitle">{selectedVideo && `${videoDisplayMetadata(selectedVideo).site} · ${selectedVideo.kind === 'web' ? '网页原文' : selectedVideo.kind === 'desktop' ? '桌面学习' : '视频时间线'} · `}<span className="book-stats"><span><strong>{summary.counts?.word ?? '—'}</strong> 单词</span><span><strong>{summary.counts?.phrase ?? '—'}</strong> 短语</span><span><strong>{summary.counts?.sentence ?? '—'}</strong> 语句</span></span></p></div><div className="book-view-toolbar">{video && <button type="button" disabled={busy} onClick={() => void exportBook(true)}>{selectedVideo?.kind === 'web' ? '导出当前网页' : selectedVideo?.kind === 'desktop' ? '导出当前程序' : '导出当前视频'}</button>}<button type="button" className="fw-primary" onClick={() => setReviewing(true)}>开始复习</button></div></section>
+      {extension && <details className="book-transfer" id="desktop-transfer" open={location.hash === '#desktop-transfer'}>
+        <summary>这里是扩展词本 · 如何与桌面版合并？</summary>
+        <p>两端独立保存。连接桌面版可联动字幕，收藏和复习进度不会自动同步。</p>
+        <ol>
+          <li>从本页导出全部收藏，保存 JSON 文件。</li>
+          <li>打开 Windows 版「单词本 → 备份 → 导入备份」，选中刚才的文件合并。</li>
+        </ol>
+        <button type="button" disabled={busy} onClick={() => void exportBook()}><Icon name="book" size={16} />导出全部收藏（JSON）</button>
+        <p>从桌面导回扩展时，在桌面「备份 → 导出备份」，再点本页「导入备份」。备份含原句和来源，请妥善保管。</p>
+      </details>}
       <section className="book-filters" aria-label="单词本筛选" data-open={filtersOpen}>
         <label className="book-search"><Icon name="search" size={18} /><input aria-label="搜索单词本" placeholder="搜索词句、译文、标签或来源标题" value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} /></label><button type="button" className="fw-retry book-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Icon name="list" size={16} />筛选{activeFilters ? ` · ${activeFilters}` : ''}</button>
         <select aria-label="条目类型筛选" data-active={Boolean(filters.kind)} value={filters.kind} onChange={(event) => updateFilter('kind', event.target.value)}><option value="">全部条目</option><option value="word">单词</option><option value="phrase">短语</option><option value="sentence">语句</option></select>

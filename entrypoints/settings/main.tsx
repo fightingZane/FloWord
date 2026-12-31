@@ -174,6 +174,10 @@ export function Settings() {
 }
 // DesktopBridgeSettings 显示扩展与 Windows 原生桌面版的连接状态；默认开启、自动连接，这里只提供关闭
 function DesktopBridgeSettings() {
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (location.hash === '#desktop-bridge') section.current?.scrollIntoView({ block: 'center' });
+  }, []);
   const [status, setStatus] = useState<{ enabled: boolean; hasPermission: boolean; connected: boolean; hostReady: boolean; extensionId: string; lastError: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -198,8 +202,9 @@ function DesktopBridgeSettings() {
       await refresh().catch(() => {});
     } finally { setBusy(false); }
   }
-  return <section className="scope-settings" style={{ marginTop: 22 }} aria-label="连接桌面版">
+  return <section ref={section} id="desktop-bridge" className="scope-settings" style={{ marginTop: 22 }} aria-label="连接桌面版">
     <h2>连接桌面版</h2>
+    <p className="scope-description">连接后可用桌面悬浮球控制网页视频、读取字幕。两端词本独立保存，<a href="wordbook.html#desktop-transfer">查看合并方法</a>。</p>
     <label className="scope-global">
       <span>
         <strong>允许 Windows 桌面版悬浮球直接读取浏览器字幕</strong>

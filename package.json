@@ -2,7 +2,7 @@
   "name": "flowword",
   "description": "英语视频字幕与网页划词学习助手",
   "private": true,
-  "version": "0.10.2",
+  "version": "0.10.3",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -46,6 +46,7 @@
     "native:test:ask": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/tests/ask-shots.ps1",
     "native:test:update": "node windows/tests/run.mjs --update-only",
     "native:release": "npm run native:publish && node scripts/package-native.mjs",
+    "native:standalone": "pwsh -NoProfile -NonInteractive -File scripts/package-standalone.ps1",
     "check:brand": "node scripts/check-brand.mjs",
     "native:publish": "npm run desktop:build && node windows/content/build.mjs && dotnet publish windows/FlowWord/FlowWord.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained false -o windows/publish && node windows/content/bundle-extension.mjs",
     "predesktop:package": "npm run desktop:build",
