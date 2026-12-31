@@ -4,6 +4,7 @@ using FlowWord.UI;
 using FlowWord.UI.Pages;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace FlowWord;
 
@@ -88,7 +89,8 @@ public partial class App : Application
             var ballVisible = (Settings.Get("desktopBall") as JsonObject)?["visible"]?.GetValue<bool>() != false;
             var items = new List<(int, string)> { (1, "打开 FloWord"), (2, "框选翻译\t" + string.Join("+", Core.Hotkeys.Display(Hotkeys.Shortcut("capture")))), (3, "查词与翻译"), (4, "单词本"), (7, "视频字幕"), (8, "屏幕取词"), (0, ""), (5, ballVisible ? "隐藏悬浮球" : "显示悬浮球"), (6, "设置"), (0, "") };
             if (UpdateService.State == UpdateService.Phase.Ready && UpdateService.Latest is { } ready) items.Add((10, $"重启并更新到 {ready.Version}"));
-            items.Add((9, PendingItems.Length > 0 ? $"退出 FloWord（有{PendingItems}）" : "退出 FloWord"));
+            var pending = PendingItems;
+            items.Add((9, pending.NeedsConfirmation ? $"退出 FloWord（有{pending.Summary}）" : "退出 FloWord"));
             Host.ShowMenu(items);
             return;
         }
@@ -104,35 +106,63 @@ public partial class App : Application
             case 8: Shell?.Open("screen"); break;
             case 9:
             case 10:
-                RequestExit(id == 10);
+                _ = RequestExit(id == 10);
                 break;
         }
     }
 
-    private static string PendingItems => (LiveTranslation.HasPendingExport, Shell?.HasBookDrafts == true) switch
-    {
-        (true, true) => "未导出字幕和词本草稿",
-        (true, false) => "未导出字幕",
-        (false, true) => "词本草稿",
-        _ => ""
-    };
+    private static ExitState PendingItems => new(LiveTranslation.HasPendingExport, Shell?.HasBookDrafts == true, LiveTranslation.Exporting);
 
-    internal static void RequestExit(bool update)
+    private static bool prompting;
+    internal static async Task RequestExit(bool update, XamlRoot? owner = null)
     {
+        if (prompting) return;
         void Finish() { if (update) UpdateService.InstallNow(); else Quit(); }
         var pending = PendingItems;
-        if (pending.Length == 0) { Finish(); return; }
+        if (!pending.NeedsConfirmation) { Finish(); return; }
+        if (owner is not null)
+        {
+            var writing = pending.Exporting;
+            var body = Ui.Stack(10, Ui.Body2(writing
+                ? "字幕仍在写入文件。请等导出完成后再重启。"
+                : $"你有{pending.Summary}，重启后这些内容会丢失。建议先保存。"));
+            var prompt = new ContentDialog
+            {
+                XamlRoot = owner, Title = writing ? "正在导出字幕" : "重启前先保存？",
+                Content = body, DefaultButton = ContentDialogButton.Close,
+                CloseButtonText = writing ? "知道了" : "取消",
+                PrimaryButtonText = writing ? "" : "放弃并重启更新"
+            };
+            string? goTo = null;
+            if (!writing && pending.Captions)
+                body.Children.Add(Ui.Link("去视频字幕页导出", () => { goTo = "video"; prompt.Hide(); }));
+            if (!writing && pending.Drafts)
+                body.Children.Add(Ui.Link("去单词本保存草稿", () => { goTo = "wordbook"; prompt.Hide(); }));
+            prompting = true;
+            ContentDialogResult choice;
+            try { choice = await prompt.ShowAsync(); }
+            catch (Exception error) { Log(error); Shell?.Notice("请先关闭其他对话框，再重试更新。", true); return; }
+            finally { prompting = false; }
+            if (goTo is not null) Shell?.Open(goTo);
+            else if (choice == ContentDialogResult.Primary && !writing)
+            {
+                if (!pending.CanDiscard(PendingItems))
+                    Shell?.Notice("待保存的内容已变化，请核对后再更新。", false);
+                else Finish();
+            }
+            return;
+        }
         var options = new List<(int, string, bool)>();
-        if (LiveTranslation.HasPendingExport) options.Add((7, LiveTranslation.Exporting ? "字幕导出中，请稍候" : "返回视频字幕页导出", false));
-        if (Shell?.HasBookDrafts == true) options.Add((4, "返回单词本保存草稿", false));
-        if (!LiveTranslation.Exporting)
-            options.Add((9, $"放弃{pending}并{(update ? "更新" : "退出")}", false));
+        if (pending.Captions) options.Add((7, pending.Exporting ? "字幕导出中，请稍候" : "返回视频字幕页导出", false));
+        if (pending.Drafts) options.Add((4, "返回单词本保存草稿", false));
+        if (!pending.Exporting)
+            options.Add((9, $"放弃{pending.Summary}并{(update ? "更新" : "退出")}", false));
         options.Add((11, "取消", false));
         Host.ShowMenu(options, choice =>
         {
             if (choice == 7) Shell?.Open("video");
             else if (choice == 4) Shell?.Open("wordbook");
-            else if (choice == 9 && !LiveTranslation.Exporting && PendingItems == pending) Finish();
+            else if (choice == 9 && pending.CanDiscard(PendingItems)) Finish();
         });
     }
 

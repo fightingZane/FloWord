@@ -16,6 +16,7 @@ internal static partial class LiveTranslation
     private static Strip? strip;
     private static CaptionTranslator? translator;
     private static CancellationTokenSource? session;
+    private static Action<JsonObject>? settingsHandler;
     private static SubtitleFiles.Cue[] cues = [];
     private static int previousIndex = -1;
     private static int totalHits;
@@ -144,14 +145,25 @@ internal static partial class LiveTranslation
         speechFinal = false;
         previousIndex = int.MinValue;
         adjustment = 0;
-        session = new CancellationTokenSource();
+        var run = session = new CancellationTokenSource();
         elapsed.Restart();
         strip ??= new Strip();
         strip.SetDirection(direction ?? TextDirection.Read("native.captionDirection"));
         translator = new CaptionTranslator((pair, text, token, ahead) => pair.Translate(text, token, ahead), strip.Render);
         strip.SetManual(false);
         strip.Present(label);
-        App.Settings.Changed += OnSettingsChanged;
+        // 从窗口线程捕获队列。旧会话排队中的设置通知不能关闭或重设新字幕条。
+        var dispatcher = strip.DispatcherQueue;
+        settingsHandler = patch =>
+        {
+            void Apply()
+            {
+                if (session == run) OnSettingsChanged(patch);
+            }
+            if (dispatcher.HasThreadAccess) Apply();
+            else dispatcher.TryEnqueue(Apply);
+        };
+        App.Settings.Changed += settingsHandler;
         Changed?.Invoke();
     }
 
@@ -229,7 +241,8 @@ internal static partial class LiveTranslation
         var run = session;
         if (run is null) return;
         session = null;
-        App.Settings.Changed -= OnSettingsChanged;
+        App.Settings.Changed -= settingsHandler;
+        settingsHandler = null;
         run.Cancel();
         totalHits = HitCount;
         translator?.Dispose();

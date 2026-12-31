@@ -153,7 +153,10 @@ internal sealed partial class SettingsPage : AppPage
     {
         checkButton = Ui.Button("检查更新", "", () => _ = UpdateService.Check(user: true));
         downloadButton = Ui.Button("下载并安装", "", () => _ = UpdateService.Download(), accent: true);
-        restartButton = Ui.Button("立即重启并更新", "", () => App.RequestExit(update: true), accent: true);
+        restartButton = Ui.Button("立即重启并更新", "", async () =>
+        {
+            if (XamlRoot is { } root) await App.RequestExit(update: true, owner: root);
+        }, accent: true);
         cancelButton = Ui.Button("取消下载", "", UpdateService.CancelDownload);
         var head = new Grid { ColumnSpacing = 16 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
