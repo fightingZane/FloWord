@@ -42,7 +42,11 @@ if (process.argv.includes('--stage')) {
   };
   await mkdir(target,{recursive:true});
   const app = await readFile(join(web,'try.html'),'utf8');
-  await writeFile(join(target,'index.html'),app.replaceAll('index.html?view=scenery','landscape.html?view=scenery'));
+  await writeFile(join(target,'practice.html'),app.replaceAll('index.html?view=scenery','landscape.html?view=scenery'));
+  await copy('desktop.html','index.html');
+  for (const f of await readdir(join(web,'desktop'),{withFileTypes:true})) {
+    if (f.isFile() && /\.(js|css|pdf|webp)$/i.test(f.name)) await copy('desktop/'+f.name);
+  }
   await copy('index.html','landscape.html');
   for (const name of ['try-offline.js','site.js','scenery.js','meadow.js','water.js','woodland.js','glide.js',
     'preview.js','style.css','preview.css']) await copy(name);

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111928">
+<title>FloWord 模拟桌面 · 选择一个场景开始</title>
+<meta name="description" content="一台已经装好 FloWord 的模拟电脑。打开英文论文、视频、播客或图片，跟着引导试用桌面查词、字幕精听和原句复习。">
+<link rel="icon" href="assets/floword.svg">
+<link rel="stylesheet" href="lab/look.css?v=desk01"><link rel="stylesheet" href="lab/panels.css?v=desk01">
+<link rel="stylesheet" href="desktop/shell.css?v=desk01"><link rel="stylesheet" href="desktop/app.css?v=desk01">
+<link rel="stylesheet" href="desktop/compact.css?v=desk01">
+<script defer src="lab/lessons.js?v=desk01"></script><script defer src="lab/paper.js?v=desk01"></script>
+<script defer src="lab/base.js?v=desk01"></script><script defer src="water.js"></script><script defer src="glide.js"></script><script defer src="woodland.js"></script><script defer src="lab/motion.js?v=desk01"></script>
+<script defer src="lab/listen.js?v=desk01"></script><script defer src="lab/sources.js?v=desk01"></script>
+<script defer src="lab/scheduler.js?v=desk01"></script><script defer src="lab/practice.js?v=desk01"></script>
+<script defer src="desktop/data.js?v=desk01"></script><script defer src="desktop/rooms.js?v=desk01"></script>
+<script defer src="desktop/shell.js?v=desk01"></script><script defer src="desktop/native.js?v=desk01"></script>
+<script defer src="desktop/tools.js?v=desk01"></script><script defer src="desktop/settings.js?v=desk01"></script><script defer src="desktop/focus.js?v=desk01"></script><script defer src="desktop/coach.js?v=desk01"></script>
+</head><body>
+<div id="desktop">
+ <img src="assets/hills.webp" class="wall" alt="">
+ <header id="trialBar">
+  <div><img src="assets/floword.svg" alt="" width="25" height="25"><strong>FloWord</strong><span>模拟桌面</span></div>
+  <nav aria-label="体验控制"><button data-act="launcher">切换场景</button><button data-act="catalog">功能索引</button><button data-act="restart">操作指引</button><button data-act="install" class="getApp">下载<span>完整版</span></button></nav>
+ </header>
+ <div id="workArea">
+   <section id="monitor" aria-label="模拟 Windows 工作区">
+     <div id="shortcuts"></div>
+     <section id="window" class="window" aria-label="模拟应用窗口" hidden>
+      <div id="titlebar"></div>
+      <div class="appBody">
+        <nav id="nav" aria-label="FloWord 导航"></nav>
+        <main id="main"></main>
+      </div>
+      <div id="grip" aria-hidden="true"></div>
+     </section>
+     <button id="orb" aria-label="FloWord 悬浮球" title="点击取词，右键打开菜单" data-act="orb" hidden><img src="assets/floword.svg" alt=""><span></span></button>
+     <section id="floatCard" class="window" hidden></section>
+     <div id="smallMenu" hidden></div>
+   </section>
+   <aside id="coach" hidden aria-label="场景操作指引"></aside>
+ </div>
+ <footer id="taskbar" aria-label="模拟任务栏"></footer>
+ <section id="picker" hidden></section>
+ <div id="beacon" hidden></div>
+</div>
+<div id="toast" role="status"></div>
+<dialog id="modal"></dialog>
+<audio id="track" preload="metadata"></audio><audio id="spoken" preload="none"></audio>
+<noscript>请开启 JavaScript 使用模拟桌面。</noscript>
+</body></html>

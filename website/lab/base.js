@@ -59,6 +59,7 @@ function toast(msg,fn=null,action='撤销'){
 }
 actions['toast-action']=()=>{const f=undoFn;$('#toast').classList.remove('show');undoFn=null;f?.()};
 function renderNav(){
+ if(window.FloDesk)return window.FloDesk.nav();
  $('#nav').innerHTML=Object.entries(pages).map(([key,name])=>`<a data-page="${key}" href="#${key}" ${key===route?'aria-current="page"':''}>${ico(key)}<span>${name}</span>${key==='book'?`<small id="count" ${book.length?'':'hidden'}>${book.length}</small>`:''}</a>`).join('')
 }
 function showDialog(content){
@@ -72,6 +73,7 @@ function downloadText(filename,content,type='text/plain'){
 }
 function routeLink(key){return location.hash.slice(1)===key}
 function go(key,top=true){
+ if(window.FloDesk)return window.FloDesk.open(key,top);
  if(!Object.hasOwn(pages,key))key='listen';
  if(modal.open)modal.close();stopVoices();track.pause();
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
@@ -80,6 +82,7 @@ function go(key,top=true){
  route=key;renderNav();renderView();if(top)scrollTo({top:0,behavior:'instant'})
 }
 function renderView(){
+ if(window.FloDesk)return window.FloDesk.draw();
  scenicPlayer.detach();activeTerm=null;viewSerial++;views[route]();main.dataset.view=route;
  desktopNote();
  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)main.animate([{opacity:.52,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:310,easing:'cubic-bezier(.18,.74,.26,1)'});
@@ -195,6 +198,7 @@ function showTerm(v,animate=true){
  `<button class="btn soft" id="keep" data-act="keep" title="取消收藏">${ico('star',18,true)}已收藏</button><button class="btn primary grow" data-act="practice-active">练这个词 ${ico('arrow',17)}</button>`}
  </div>`;
  if(animate&&!reduced())panel.querySelector('.defMain').animate([{opacity:.15,transform:'translate(0,9px)'},{opacity:1,transform:'none'}],{duration:260,easing:'ease-out'});
+ window.FloDesk?.term(v);
 }
 function reduced(){return matchMedia('(prefers-reduced-motion:reduce)').matches}
 function persist(){
@@ -205,7 +209,7 @@ function persist(){
 }
 function fly(btn){
  if(reduced())return;
- const target=$('#nav a[data-page="book"]'),b=btn.getBoundingClientRect(),a=target.getBoundingClientRect();
+ const target=window.FloDesk?.destination()||$('#nav a[data-page="book"]'),b=btn.getBoundingClientRect(),a=target.getBoundingClientRect();
  const spark=document.createElement('div');spark.innerHTML=ico('star',24,true);spark.className='flying';
  const x=b.x+b.width*.5,y=b.y+b.height*.5,dx=a.x+a.width*.5-x,dy=a.y+a.height*.5-y;
  Object.assign(spark.style,{left:x+'px',top:y+'px'});document.body.append(spark);
