@@ -1,5 +1,6 @@
 import { test,expect } from 'playwright/test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 const home=process.env.FLOWORD_DESKTOP_URL||new URL('../website/desktop.html',import.meta.url).href;
 const run=(p,name)=>p.locator('[data-act="'+name+'"]:visible').first().click({timeout:3000})
 const pick=(p,key)=>p.locator('#picker [data-key="'+key+'"]').click()
@@ -155,4 +156,47 @@ test('重开体验桌面，离线查词和不跨场景的引导',async({page:p,c
  await expect(p.locator('#coach .mission small')).toContainText('1 / 7')
  await run(p,'launcher');await pick(p,'listen')
  await expect(p.locator('#coach .mission small')).toContainText('1 / 6')
+})
+
+// Check rendered pixels, not just the button label or theme class.
+async function checkPaper(page,info,where,night){
+ const surface=page.locator('#paper')
+ await expect(surface.locator('img,canvas')).toBeVisible()
+ await surface.evaluate(async el=>{if(el.querySelector('img'))await el.querySelector('img').decode()})
+ const shot=await surface.screenshot({animations:'disabled',path:info.outputPath(where+'.png')})
+ const ratio=await page.evaluate(async data=>{
+   const bmp=await createImageBitmap(await (await fetch('data:image/png;base64,'+data)).blob())
+   const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height
+   const ctx=c.getContext('2d');ctx.drawImage(bmp,0,0);bmp.close()
+   const pixels=ctx.getImageData(0,0,c.width,c.height).data
+   let dark=0,light=0
+   for(let k=0;k<pixels.length;k+=4){
+    const v=(pixels[k]+pixels[k+1]+pixels[k+2])/3
+    if(v<77)dark++
+    if(v>168)light++
+   }
+   return {dark:dark*4/pixels.length,light:light*4/pixels.length}
+ },shot.toString('base64'))
+ expect(night?ratio.dark:ratio.light,where+' paper '+JSON.stringify(ratio)).toBeGreaterThan(.76)
+ expect(night?ratio.light:ratio.dark,where+' text '+JSON.stringify(ratio)).toBeGreaterThan(.002)
+}
+test('PDF 夜读跨页、保留高亮和日读还原',async({page:p},info)=>{
+ await pick(p,'pdf');await run(p,'quietCoach')
+ await checkPaper(p,info,'sample-day',false)
+ await run(p,'night')
+ await checkPaper(p,info,'sample-night',true)
+ await p.locator('.hit[aria-label=context]').first().click()
+ await expect(p.locator('.hit.selected')).toHaveAttribute('aria-label','context')
+ await expect(p.locator('.hit.selected')).toHaveCSS('mix-blend-mode','normal')
+ await report(p,info,'in-context')
+ await run(p,'paper-next');await checkPaper(p,info,'next-night',true)
+ await run(p,'night');await checkPaper(p,info,'next-day',false)
+})
+test('自选 PDF 夜读同步调整画布，日读恢复白底',async({page:p},info)=>{
+ test.skip(!home.startsWith('http'),'PDF.js relies on an HTTP module worker')
+ await pick(p,'pdf');await run(p,'quietCoach')
+ await p.locator('#myPdf').setInputFiles(fileURLToPath(new URL('../website/desktop/Recall.pdf',import.meta.url)))
+ await expect(p.locator('#paper canvas')).toBeVisible({timeout:45000})
+ await run(p,'night');await checkPaper(p,info,'import-night',true)
+ await run(p,'night');await checkPaper(p,info,'import-day',false)
 })
