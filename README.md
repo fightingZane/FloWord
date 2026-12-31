@@ -8,8 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip"><img src="docs/assets/floword-windows.svg" width="222" alt="下载 Windows x64 自包含版"></a>
-  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip"><img src="docs/assets/floword-extension.svg" width="222" alt="下载 Chrome / Edge 扩展"></a>
+  <a href="https://github.com/fightingZane/FloWord/releases/download/v0.12.0/FloWord-0.12.0-win-x64.exe"><img src="docs/assets/floword-windows.svg" width="222" alt="下载 FloWord v0.12.0 Windows x64 完整版"></a>
+  <a href="https://fightingzane.github.io/FloWord/try/#extension"><img src="docs/assets/floword-extension.svg" width="222" alt="Chrome / Edge 连接说明"></a>
   <a href="https://fightingzane.github.io/FloWord/try/"><img src="docs/assets/floword-try.svg" width="222" alt="在线体验，无需安装"></a>
 </p>
 
@@ -29,11 +29,13 @@ https://github.com/user-attachments/assets/b5c33669-37e2-4231-ae11-a22ad61be92a
 
 ## 安装
 
-**[Windows 10 / 11 x64](windows/STANDALONE.md)**　完整解压到新文件夹，运行 `FlowWord.exe`。语音模型按需安装。
+**[下载 Windows 10 / 11 x64 完整版](https://github.com/fightingZane/FloWord/releases/download/v0.12.0/FloWord-0.12.0-win-x64.exe)**　双击即可使用，首次运行会自动展开。新用户无需密钥，已有用户保留原设置。旧版仍在运行时，保存输入后从托盘退出旧版。
 
-**[Chrome / Edge](INSTALL.md)**　解压后打开扩展管理页，开启开发者模式，加载解压目录。升级前保留原路径并备份词本。
+**[网页与视频](https://fightingzane.github.io/FloWord/try/#extension)**　在首页粘贴链接，学习浏览器内置划词和字幕。外部 Chrome / Edge 扩展需经浏览器确认，已安装的兼容扩展自动联动。商店版尚未上架。
 
-英语词典和截图识别在本机运行。桌面和扩展词本独立，可用 JSON 迁移。云端翻译和 AI 会发送必要文字与语境，服务可能收费。
+词典、识别、内置翻译与讲解在本机运行。桌面和扩展词本独立，可用 JSON 迁移。云端翻译和 AI 会发送必要文字与语境，服务可能收费。
+
+v0.12.0 的发行标签仅含下载说明。仓库中的应用源码和开发文档对应早期版本。
 
 [使用手册](docs/FEATURES.md) · [版本与校验值](https://github.com/fightingZane/FloWord/releases/latest) · [反馈](https://github.com/fightingZane/FloWord/issues) · [开发文档](docs/README.md) · [移动端进度](mobile/README.md) · [MIT 许可](LICENSE)
 
