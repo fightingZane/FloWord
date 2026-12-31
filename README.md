@@ -10,41 +10,37 @@
 
 <p align="center">
   <a href="https://github.com/fightingZane/FloWord/releases/download/v0.12.0/FloWord-0.12.0-win-x64.exe"><img src="docs/assets/floword-windows.svg" width="222" alt="下载 FloWord v0.12.0 Windows x64 完整版"></a>
-  <a href="https://fightingzane.github.io/FloWord/try/?v=studio#extension"><img src="docs/assets/floword-extension.svg" width="222" alt="Chrome / Edge 连接说明"></a>
-  <a href="https://fightingzane.github.io/FloWord/try/?v=studio"><img src="docs/assets/floword-try.svg" width="222" alt="在线体验，无需安装"></a>
+  <a href="https://fightingzane.github.io/FloWord/try/?v=desk01#extension"><img src="docs/assets/floword-extension.svg" width="222" alt="Chrome / Edge 连接说明"></a>
+  <a href="https://fightingzane.github.io/FloWord/try/?v=desk01"><img src="docs/assets/floword-try.svg" width="222" alt="在线体验 · 打开模拟桌面"></a>
 </p>
 
 https://github.com/user-attachments/assets/b5c33669-37e2-4231-ae11-a22ad61be92a
 
 <p align="center">
-  <a href="https://fightingzane.github.io/FloWord/"><strong>互动版 · 16 个章节与 77 项功能</strong></a> · <a href="https://fightingzane.github.io/FloWord/FloWord-Peach-1080p60.mp4">原片 MP4</a>
+  <a href="https://fightingzane.github.io/FloWord/"><strong>宣传片章节与功能说明</strong></a> · <a href="https://fightingzane.github.io/FloWord/FloWord-Peach-1080p60.mp4">原片 MP4</a>
 </p>
 
-## 同一句里，两个 can 怎么记？
+## 试一试，在这台电脑上打开 FloWord
 
-**I can can peaches.**　我会把桃子做成罐头。
+**[选择场景](https://fightingzane.github.io/FloWord/try/?v=desk01)**　·　**[80 项功能索引](https://fightingzane.github.io/FloWord/try/?v=desk01#index)**　·　**[直接打开 FloWord 主窗口](https://fightingzane.github.io/FloWord/try/?v=desk01#home)**
 
-第一个 *can* 是情态动词“能”，第二个是动词“装罐”。点哪一个，FloWord 就解释哪一个。两个都收藏，下次复习时仍会分别标出它们在原句里的位置。
+这是一台已经装好 FloWord 的模拟电脑。选一个场景，材料和应用窗口会一起打开。跟着亮框操作，或点「演示这一步」。随时可以关掉指引，拖动窗口、点悬浮球，自己探索。
 
-<a href="https://fightingzane.github.io/FloWord/try/?clip=orchard">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/try-can-dark.jpg">
-    <img src="docs/assets/try-can.jpg" alt="在线体验截图。点第二个 can，释义卡显示把水果装罐保存。" width="900">
-  </picture>
-</a>
+[![在 FloWord 阅读英文文献，左侧定位原词，右侧显示译文。点击进入文献场景](docs/assets/floword-paper-desktop.jpg)](https://fightingzane.github.io/FloWord/try/?v=desk01#pdf)
 
-**[跟着九步导览试一遍 →](https://fightingzane.github.io/FloWord/try/?v=studio#guide)**　也可以挑一个场景直接上手。
-
-| 想解决的问题 | 在浏览器里试试 |
+| 选择场景 | 试试这样操作 |
 | --- | --- |
-| 听见了，来不及反应 | [逐句精听](https://fightingzane.github.io/FloWord/try/?clip=lake)　点时间跳回那句，调到 0.8 倍循环。切换双语、英文或盲听，还能导出双语 SRT。 |
-| 一样的词，意思却变了 | [听两句 light](https://fightingzane.github.io/FloWord/try/?clip=ridge&line=2)　从 *a light pack* 听到 *the first light*，比较“轻的”和“光”。 |
-| 图片里的字选不中 | [框选取词](https://fightingzane.github.io/FloWord/try/?v=studio#crop)　拖框截取明信片上的一行，或打开自己的英文图片。本机识别后可以改字、查词、收藏。 |
-| 论文对照翻译容易串行 | [双栏阅读](https://fightingzane.github.io/FloWord/try/?v=studio#pdf)　对照样刊原页和译文，翻到第二页最后一段，看看为什么拧开罐盖，八月就回来了。 |
-| 读到新词又不想切窗口 | [离线查词](https://fightingzane.github.io/FloWord/try/?v=studio#dict)　粘贴自己的英文，点词查 57,806 条本机词典，也能找到自己存过的原句。 |
-| 记住了词，换个句子就认不出 | [原句复习](https://fightingzane.github.io/FloWord/try/?v=studio#review)　用刚收藏的句子填空、选义或听写。答错能慢听、重做，评分前可预览下次间隔。 |
+| [查看英语文献](https://fightingzane.github.io/FloWord/try/?v=desk01#pdf) | 点右栏第一段看译文，在原页点 *context*，把术语连同页码收藏。再从单词本跳回这一页。 |
+| [看英文视频](https://fightingzane.github.io/FloWord/try/?v=desk01#listen) | 用悬浮球暂停 **I can can peaches.** 点第一个 *can* 看“能”，再点第二个看“装罐”。展开句子结构，循环慢听。 |
+| [听无字幕播客](https://fightingzane.github.io/FloWord/try/?v=desk01#radio) | 先勾选保留字幕，再开始实时翻译。拖动悬浮字幕、切换电影样式，停止后导出双语 SRT 或 TXT。 |
+| [浏览英文网页](https://fightingzane.github.io/FloWord/try/?v=desk01#web) | 鼠标停在 *seal* 上看词义，接着拖选整句、查看翻译。钉住结果卡，继续读文章。 |
+| [翻译图片里的字](https://fightingzane.github.io/FloWord/try/?v=desk01#crop) | 在照片窗口点悬浮球，框住一行英文。浏览器会在本机识别，结果可以校正、查词、收藏。 |
+| [查词与翻译](https://fightingzane.github.io/FloWord/try/?v=desk01#dict) | 从首页或标题栏查询英文，在 57,806 条离线词典中找释义。点迷你查词，试试小窗口。 |
+| [整理我的单词本](https://fightingzane.github.io/FloWord/try/?v=desk01#book) | 同一个词可以关联多个来源。改标签、编辑释义、筛选和导出，再回到当时的视频或原文。 |
+| [考前复习](https://fightingzane.github.io/FloWord/try/?v=desk01#review) | 用原句填空、选词义、听写。故意漏掉一个词，检查后慢听。用自己的收藏评分，可以预览 FSRS 下次复习时间。 |
+| [设置和数据管理](https://fightingzane.github.io/FloWord/try/?v=desk01#settings) | 切换本机与云端服务示例，改快捷键、试 20 套配色，查看备份、迁移和更新流程。 |
 
-网页的精听、框选、PDF 和查词共用[同一个词本](https://fightingzane.github.io/FloWord/try/?v=studio#book)。收藏保存在当前浏览器，可导出 CSV 或网页 JSON。样刊译文和场景讲解为预置内容。自己的 PDF 可以本地打开、提取英文和点词查义。
+**体验范围**　精听、点词、图片 OCR、PDF 阅读、收藏、复习与导出在浏览器内运行。自选 PDF 可提取英文并点词查询。词本保存在当前浏览器，与已安装的应用相互独立。讲解和样刊译文使用预置内容，电脑声音、系统快捷键、模型连接和软件更新为模拟演示，不会操作你的真实电脑。
 
 ## 把自己的学习材料交给 Windows 版
 
@@ -58,7 +54,7 @@ https://github.com/user-attachments/assets/b5c33669-37e2-4231-ae11-a22ad61be92a
 
 **[下载 Windows 10 / 11 x64 完整版](https://github.com/fightingZane/FloWord/releases/download/v0.12.0/FloWord-0.12.0-win-x64.exe)**　双击即可使用，首次运行会自动展开。新用户无需密钥，已有用户保留原设置。旧版仍在运行时，保存输入后从托盘退出旧版。
 
-**[网页与视频](https://fightingzane.github.io/FloWord/try/#extension)**　在首页粘贴链接，学习浏览器内置划词和字幕。外部 Chrome / Edge 扩展需经浏览器确认，已安装的兼容扩展自动联动。商店版尚未上架。
+**[网页与视频](https://fightingzane.github.io/FloWord/try/?v=desk01#extension)**　在首页粘贴链接，学习浏览器内置划词和字幕。外部 Chrome / Edge 扩展需经浏览器确认，已安装的兼容扩展自动联动。商店版尚未上架。
 
 词典、识别、内置翻译与讲解在本机运行。桌面和扩展词本独立，可用 JSON 迁移。云端翻译和 AI 会发送必要文字与语境，服务可能收费。
 
