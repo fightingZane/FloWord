@@ -16,7 +16,7 @@ function chooseDemo(key) {
 function openExamples() {
   one("#previous-shots").hidden = true;
   one("#preview-demos").hidden = false;
-  one("#preview-title").textContent = "新版功能预览";
+  one("#preview-title").textContent = "功能体验";
   one("#preview-mode").textContent = "查看早期截图";
   chooseDemo("captions");
 }
@@ -25,7 +25,7 @@ one("#preview-mode").onclick = () => {
   one("#preview-demos").hidden = true;
   one("#previous-shots").hidden = false;
   one("#preview-title").textContent = "早期界面截图";
-  one("#preview-mode").textContent = "返回新版预览";
+  one("#preview-mode").textContent = "返回功能体验";
   selectShot("home");
 };
 for (const tab of all("[data-demo]")) tab.onclick = () => chooseDemo(tab.dataset.demo);

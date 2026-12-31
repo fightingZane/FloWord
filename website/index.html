@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="style.css?v=11">
   <link rel="stylesheet" href="preview.css?v=1">
   <script defer src="site.js?v=11"></script>
-  <script defer src="preview.js?v=1"></script>
+  <script defer src="preview.js?v=2"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -40,7 +40,7 @@
   <header>
     <a class="brand" href="./index.html"><img src="assets/floword.svg" width="38" height="38" alt="">FloWord</a>
     <nav aria-label="产品导航">
-      <button data-open="preview"><span class="wide">新版</span>预览</button>
+      <button data-open="preview"><span class="wide">功能</span>体验</button>
       <button data-open="install">安装<span class="wide">指南</span></button>
       <a href="https://github.com/fightingZane/FloWord" target="_blank" rel="noopener" aria-label="GitHub 源码"><svg class="icon" aria-hidden="true"><use href="#github"/></svg><span class="wide">GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg></span></a>
     </nav>
@@ -66,12 +66,13 @@
           </svg></h1>
       <p><span>看视频、读网页时随手查词，</span><span>复习时再遇见那句话。</span></p>
       <div class="actions">
-        <a class="pill primary" href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0/FloWord-0.11.0-win-x64.zip" aria-describedby="public-version"><svg class="icon" aria-hidden="true"><use href="#win"/></svg>下载 Windows 版</a>
-        <button class="pill" data-open="extension"><svg class="icon" aria-hidden="true"><use href="#extension"/></svg>浏览器扩展</button>
+        <a class="pill primary" href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip" aria-describedby="public-version"><svg class="icon" aria-hidden="true"><use href="#win"/></svg>下载 Windows 版</a>
+        <a class="pill" href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip"><svg class="icon" aria-hidden="true"><use href="#extension"/></svg>下载扩展</a>
       </div>
       <div class="version">
-        <a id="public-version" href="https://github.com/fightingZane/FloWord/releases/tag/v0.11.0" target="_blank" rel="noopener">公开版 v0.11.0 · x64</a>
-        <span><button data-open="preview">体验未发布功能 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button></span>
+        <a id="public-version" href="https://github.com/fightingZane/FloWord/releases/tag/v0.11.0-standalone.20261231" target="_blank" rel="noopener">x64 自包含版</a>
+        <span><button data-open="extension">扩展安装</button></span>
+        <span><a href="https://fightingzane.github.io/FloWord/#watch">看宣传片 · 01:52</a></span>
       </div>
     </div>
     <section id="experience" class="demo" aria-label="互动例句">
@@ -127,25 +128,22 @@
   <dialog id="install" aria-labelledby="install-title">
     <div class="dialog-head"><h2 id="install-title">安装 FloWord</h2><button class="round close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></div>
     <div class="tabs" role="group" aria-label="选择平台">
-      <button data-platform="windows" aria-pressed="true">Windows v0.11.0</button>
+      <button data-platform="windows" aria-pressed="true">Windows x64</button>
       <button data-platform="extension" aria-pressed="false">Chrome / Edge</button>
     </div>
     <div id="windows-steps">
       <ol>
-        <li><a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0/FloWord-0.11.0-win-x64.zip">下载公开版 v0.11.0</a>，完整解压到一个可写入的文件夹。新版交互预览中的改动尚未随此包发布。</li>
+        <li><a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-0441aa42-win-x64-standalone.zip">下载自包含版（约 585 MB）</a>，完整解压到新的可写文件夹。已安装旧版时，先保存资料并从托盘退出旧版。</li>
         <li>打开 <code>FlowWord.exe</code>，按提示完成设置。</li>
         <li>试着输入 <b>journey</b>，先看离线释义，再收藏到单词本。</li>
       </ol>
       <details><summary>无法启动？</summary>
-        <p>请使用 Windows 10 版本 19041 或更高版本的 x64 系统，检查是否装有
-        <a href="https://dotnet.microsoft.com/download/dotnet/10.0">.NET 10 桌面运行时</a>、
-        <a href="https://learn.microsoft.com/zh-cn/windows/apps/windows-app-sdk/downloads-archive#windows-app-sdk-18">Windows App Runtime 1.8</a> 和
-        <a href="https://developer.microsoft.com/microsoft-edge/webview2/">WebView2</a>。</p>
+        <p>需要 Windows 10 19041 或更高版本的 x64 系统。运行库已随包提供。请完整解压到本地磁盘，保留目录结构。<a href="https://github.com/fightingZane/FloWord/blob/master/windows/STANDALONE.md">查看自包含版使用说明</a></p>
       </details>
     </div>
     <div id="extension-steps" hidden>
       <ol>
-        <li>打开 FloWord 桌面版，在引导中选择「安装浏览器扩展」，复制扩展目录。</li>
+        <li><a href="https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/FloWord-extension-0.10.3-379edc17.zip">下载并解压扩展 0.10.3</a>，或使用桌面包的 <code>extension</code> 文件夹。升级前先备份并保留原加载路径。</li>
         <li>进入 Chrome 或 Edge 的扩展管理页，打开「开发者模式」。</li>
         <li>选「加载已解压的扩展程序」，指定刚才的目录。为需要的网页授权后刷新。</li>
       </ol>
@@ -155,9 +153,9 @@
     <p class="note">英语词典、文字识别和词本在本机使用。开启联网翻译或提问时，原文和必要语境会发给你配置的服务，可能产生费用。</p>
   </dialog>
   <dialog id="preview" aria-labelledby="preview-title">
-    <div class="dialog-head"><h2 id="preview-title">新版功能预览</h2><button class="round close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></div>
+    <div class="dialog-head"><h2 id="preview-title">功能体验</h2><button class="round close" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></div>
     <div id="preview-demos">
-      <p class="release-note">开发中的交互示例，尚未随公开版 v0.11.0 发布。仅在本页体验。</p>
+      <p class="release-note">用五个示例体验自包含版。演示数据只在本页生效。</p>
       <div class="tabs" role="group" aria-label="选择功能">
         <button data-demo="captions" aria-pressed="true">字幕</button>
         <button data-demo="document" aria-pressed="false">PDF</button>

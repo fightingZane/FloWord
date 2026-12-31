@@ -66,22 +66,27 @@ test('七个词均可点读，切换词条会停止上一条朗读', async ({ pa
   expect(await page.evaluate(()=>window.cancelled)).toBe(6);
 });
 
-test('公开版下载与五个新版互动预览分开，保留历史截图和风景模式', async ({ page }, info) => {
+test('自包含版和扩展可直接下载，宣传片、五个示例与风景模式可用', async ({ page }, info) => {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   const download = await page.locator('.pill.primary').getAttribute('href');
-  expect(download).toContain('/v0.11.0/FloWord-0.11.0-win-x64.zip');
+  const release = 'https://github.com/fightingZane/FloWord/releases/download/v0.11.0-standalone.20261231/';
+  expect(download).toBe(release + 'FloWord-0441aa42-win-x64-standalone.zip');
+  const extension = release + 'FloWord-extension-0.10.3-379edc17.zip';
+  await expect(page.locator('.actions a').last()).toHaveAttribute('href', extension);
+  await expect(page.locator('#extension-steps a').first()).toHaveAttribute('href', extension);
+  await expect(page.getByRole('link', {name:/看宣传片/})).toHaveAttribute('href','https://fightingzane.github.io/FloWord/#watch');
   await expect(page.locator('#windows-steps a').first()).toHaveAttribute('href',download);
-  await expect(page.locator('#public-version')).toContainText('公开版 v0.11.0');
+  await expect(page.locator('#public-version')).toContainText('x64 自包含版');
   await page.screenshot({path:info.outputPath('homepage.png')});
   await page.locator('.play').click();
   await expect.poll(() => page.locator('#sentence').evaluate(audio => audio.currentTime)).toBeGreaterThan(0);
   await page.locator('#loop').click();
   await expect(page.locator('#sentence')).toHaveJSProperty('loop', true);
-  await page.getByRole('button',{name:'体验未发布功能'}).click();
+  await page.locator('nav [data-open="preview"]').click();
   await expect(page.locator('#sentence')).toHaveJSProperty('paused', true);
   const sample = page.locator('#preview');
-  await expect(sample.locator('#preview-demos .release-note')).toContainText('v0.11.0');
+  await expect(sample.locator('#preview-demos .release-note')).toContainText('自包含版');
   await page.locator('#movie-size').fill('28');
   await expect(page.locator('.movie-line')).toHaveCSS('font-size','28px');
   await sample.screenshot({path:info.outputPath('captions.png')});
