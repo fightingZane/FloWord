@@ -101,7 +101,7 @@ export function ReadingRows({blocks,answers,focus,active,busy,same,onPick,onAsk,
       return <div key={block.id} className="np-entry" data-kind={block.kind} data-selected={i===focus}
         data-translated={ready} onPointerEnter={()=>onHover(i)} onPointerLeave={()=>onHover(-1)}>
         <button className="np-paragraph" data-block={i} data-focus={i===focus}
-          data-ready={ready} aria-label={'第 '+(i+1)+' 段'} aria-description={hint+' · '+(answer?.text??block.text)}
+          data-ready={ready} aria-description={'第 '+(i+1)+' 段 · '+hint}
           aria-busy={running} onClick={()=>{
             const selected=window.getSelection();
             if(!selected?.isCollapsed && selected?.toString().trim() && selected.anchorNode?.parentElement?.closest('.np-paragraph'))return;
