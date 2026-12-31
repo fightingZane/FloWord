@@ -42,6 +42,11 @@ footer{margin-top:24px}
 @media(max-width:825px){main{width:92%;padding:16px 0}.title{margin:23px 0 15px}.title h1{font-size:clamp(26px,5.8vw,36px)}.lede{font-size:15px}.title .meta{margin:4px 0 0;padding:0}.title .meta .spec{display:none}header{position:relative;gap:14px}header nav{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:9px}header a.win,header a.ext{font-size:14px;padding:9px 7px;justify-content:center;gap:6px}header a.repo,header a.try{position:absolute;top:-6px;padding-inline:0;font-size:13px}header a.repo{right:1px}header a.try{right:84px}header a svg{width:16px;height:16px}.stage{border-radius:16px}.bar{row-gap:9px}}
 @media(max-width:380px){header a.win,header a.ext{font-size:13px}header a.win svg,header a.ext svg{display:none}.brand{font-size:20px}.title h1{font-size:24px}.title p{font-size:14px}.brand svg{width:28px;height:28px}.bar{gap:5px}.bar button{font-size:12px}.stamp{gap:5px}}
 @media(prefers-reduced-motion:reduce){header a{transition:none}}
+
+#sound{position:absolute;z-index:3;right:16px;top:16px;padding:9px 15px;display:flex;gap:8px;align-items:center;border-radius:24px;background:#071634e8;color:white;font-size:14px;font-weight:650;border:1px solid #ffffff8c;box-shadow:0 3px 12px #0a163933}
+#sound[hidden]{display:none}
+#sound:hover{background:#2455ed}
+@media(max-width:650px){#sound{top:8px;right:8px;font-size:12px;padding:6px 10px}}
 </style></head><body><main>
 <header><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32">
   <defs>
@@ -61,7 +66,7 @@ footer{margin-top:24px}
 <div class="title"><div><h1>在原句里，<em>学会一个词。</em></h1><p class="lede">视频逐句重听，网页和 PDF 随手查词。收藏时带上原句，复习时回到原文。</p></div><div class="meta">宣传片 · 01:52 <span class="spec">　1080p / 60 fps</span></div></div>
 <div class="grid">
 <section class="film">
-<div class="stage"><video id="movie" poster="cover.jpg" playsinline preload="none" aria-label="FloWord 宣传片" src="FloWord-Peach-1080p60.mp4"></video><button class="start" id="start" aria-label="播放宣传片"></button></div>
+<div class="stage"><video id="movie" poster="cover.jpg" playsinline preload="none" aria-label="FloWord 宣传片" src="FloWord-Peach-1080p60.mp4"></video><button id="sound" hidden type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>开启声音</button><button class="start" id="start" aria-label="播放宣传片"></button></div>
 <div class="caption" id="caption" hidden></div>
 <div class="bar"><div class="stamp"><span id="time">00:00</span><strong id="chapter">两个 can</strong></div><nav><button id="again">重看本章</button><select id="tracks" aria-label="字幕"><option value="off">字幕关闭</option><option value="Chinese">中文解说</option><option value="English">English</option><option value="Extras">更多功能</option></select></nav></div>
 <p class="detail"><b>Windows x64</b>　自包含版约 585 MB，完整解压后运行 <b>FlowWord.exe</b>，已含浏览器扩展。<a href="https://github.com/fightingZane/FloWord/blob/master/windows/STANDALONE.md">安装步骤 ↗</a><br><b>Chrome / Edge</b>　独立扩展约 13.5 MB，解压后在开发者模式中加载。<a href="https://github.com/fightingZane/FloWord/blob/master/INSTALL.md">扩展指南 ↗</a></p>
@@ -121,9 +126,20 @@ movie.onerror=()=>{start.hidden=true;movie.controls=true;by('caption').hidden=fa
 document.addEventListener('keydown',e=>{if(e.target.closest('button,select,input,video'))return;if(e.code==='Space'){e.preventDefault();if(movie.paused)play();else movie.pause()}});
 new ResizeObserver(()=>{document.documentElement.style.setProperty('--rail',Math.max(400,document.querySelector('.film').offsetHeight)+'px')}).observe(document.querySelector('.film'));
 tab('chapters')
-if(location.hash==='#watch'){
+const sound=by('sound');
+sound.onclick=()=>{movie.muted=false;if(movie.volume===0)movie.volume=1;if(movie.paused)movie.play().catch(()=>{});sound.hidden=true};
+movie.addEventListener('volumechange',()=>{if(!movie.muted)sound.hidden=true});
+movie.addEventListener('playing',()=>{start.hidden=true;movie.controls=true});
+async function watchFromCover(){
   movie.preload='metadata';
-  const playing=movie.play();
-  if(playing)playing.then(()=>{start.hidden=true;movie.controls=true}).catch(()=>{start.hidden=false;movie.controls=false})
+  try{await movie.play()}
+  catch(e){
+    if(e.name==='NotAllowedError'){
+      movie.muted=true;
+      try{await movie.play();sound.hidden=!movie.muted;return}catch(e2){movie.muted=false}
+    }
+    if(movie.paused&&!movie.currentTime&&!movie.error){start.hidden=false;movie.controls=false}
+  }
 }
+if(location.hash==='#watch')watchFromCover()
 </script></body></html>
