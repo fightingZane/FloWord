@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="66" viewBox="0 0 222 66" role="img" aria-label="Try FloWord online">
+  <rect width="222" height="66" rx="15" fill="#FFDFBE"/>
+  <g transform="translate(17 22) scale(.625)" color="#72340D"><path d="M5 4v24l23-12z" stroke="currentColor" stroke-width="4" stroke-linejoin="round" fill="currentColor"/></g>
+  <g font-family="Segoe UI,Arial,sans-serif" fill="#72340D">
+    <text x="49" y="29" font-size="17" font-weight="650">Try online</text>
+    <text x="49" y="49" font-size="12">9 demos · 80 features</text>
+  </g>
+</svg>

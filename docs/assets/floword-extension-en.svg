@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="66" viewBox="0 0 222 66" role="img" aria-label="Connect to Chrome or Edge">
+  <rect width="222" height="66" rx="15" fill="#E3EEFF"/>
+  <g transform="translate(17 22) scale(.625)" color="#163EAE"><path d="M16 2v19M8 13l8 8 8-8M3 21v7h26v-7" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.7"/></g>
+  <g font-family="Segoe UI,Arial,sans-serif" fill="#163EAE">
+    <text x="49" y="29" font-size="17" font-weight="650">Browser setup</text>
+    <text x="49" y="49" font-size="12">Connect Chrome or Edge</text>
+  </g>
+</svg>

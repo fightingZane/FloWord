@@ -9,6 +9,16 @@
 </p>
 
 <p align="center">
+  <a href="https://fightingzane.github.io/FloWord/">官网</a> &nbsp;·&nbsp;
+  <a href="https://fightingzane.github.io/FloWord/try/?v=desk01">在线体验</a> &nbsp;·&nbsp;
+  <a href="#安装">快速上手</a> &nbsp;·&nbsp;
+  <a href="https://github.com/fightingZane/FloWord/releases/latest">下载</a> &nbsp;·&nbsp;
+  <a href="docs/FEATURES.md">使用手册</a> &nbsp;·&nbsp;
+  <a href="https://github.com/fightingZane/FloWord/issues">问题反馈</a> &nbsp;·&nbsp;
+  <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/fightingZane/FloWord/releases/download/v0.12.0/FloWord-0.12.0-win-x64.exe"><img src="docs/assets/floword-windows.svg" width="222" alt="下载 FloWord v0.12.0 Windows x64 完整版"></a>
   <a href="https://fightingzane.github.io/FloWord/try/?v=desk01#extension"><img src="docs/assets/floword-extension.svg" width="222" alt="Chrome / Edge 连接说明"></a>
   <a href="https://fightingzane.github.io/FloWord/try/?v=desk01"><img src="docs/assets/floword-try.svg" width="222" alt="在线体验 · 打开模拟桌面"></a>
